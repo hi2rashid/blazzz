@@ -29,6 +29,11 @@ namespace Blaze.Tests
 
         public IEnumerable<string> Names => _items.Values.Select(i => i.Name);
         public List<string> Albums { get; } = new();
+        /// <summary>What the person chooses on Google's photo page.</summary>
+        public List<(string Name, string Type, byte[] Bytes)> Chosen { get; } = new();
+        public volatile bool IsChosen;
+        public bool SessionClosed { get; private set; }
+        public string? MaxPhotos { get; private set; }
         public long Used { get; set; } = 112_400_000_000;
         /// <summary>Answers instead of the library when it returns something.</summary>
         public Func<string, HttpStatusCode?> Fail { get; set; } = _ => null;
@@ -36,6 +41,43 @@ namespace Blaze.Tests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             string path = request.RequestUri!.AbsolutePath;
+            if (request.RequestUri.Host == "photospicker.googleapis.com" || path.StartsWith("/pick/"))
+            {
+                Assert.Equal("a", request.Headers.Authorization?.Parameter);
+            }
+
+            if (request.Method == HttpMethod.Delete)
+            {
+                SessionClosed = true;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+            }
+
+            if (path.StartsWith("/pick/") && Fail(path) == null)
+            {
+                (string name, _, byte[] photo) = Chosen[path[6] - '0'];
+                bool clip = path.EndsWith("=dv");
+                HttpResponseMessage answer = new(clip && name != "clip.jpg" ? HttpStatusCode.NotFound : HttpStatusCode.OK) { Content = new ByteArrayContent(clip ? new byte[1] : photo) };
+                answer.Content.Headers.ContentType = new(clip ? "video/mp4" : "image/jpeg");
+                return answer;
+            }
+
+            if (path == "/v1/mediaItems" && Fail(path) == null)
+            {
+                // One photo a page.
+                int at = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["pageToken"] is string page ? int.Parse(page) : 0;
+                JObject list = new() { ["mediaItems"] = new JArray(new JObject
+                {
+                    ["id"] = "p" + at, ["type"] = Chosen[at].Type,
+                    ["mediaFile"] = new JObject { ["baseUrl"] = $"https://lh3.googleusercontent.com/pick/{at}", ["mimeType"] = "image/jpeg", ["filename"] = Chosen[at].Name },
+                }) };
+                if (at + 1 < Chosen.Count)
+                {
+                    list["nextPageToken"] = (at + 1).ToString();
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(list.ToString()) };
+            }
+
             byte[] body = request.Content == null ? Array.Empty<byte>() : await request.Content.ReadAsByteArrayAsync(cancellationToken);
             return Fail(path) is HttpStatusCode status ? new HttpResponseMessage(status) { Content = new StringContent("{}") }
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Answer(path, body)) };
@@ -46,7 +88,13 @@ namespace Blaze.Tests
             switch (path)
             {
                 case "/token":
-                    return "{\"access_token\":\"a\",\"expires_in\":3600}";
+                    return new JObject { ["access_token"] = "a", ["refresh_token"] = "r", ["expires_in"] = 3600, ["scope"] = string.Join(' ', GoogleLogin.SCOPES) }.ToString();
+                case "/v1/sessions":
+                    IsChosen = SessionClosed = false;
+                    MaxPhotos = (string?)JObject.Parse(System.Text.Encoding.UTF8.GetString(body))["pickingConfig"]!["maxItemCount"];
+                    return "{\"id\":\"s\",\"pickerUri\":\"https://photos.google.com/picker/s\",\"pollingConfig\":{\"pollInterval\":\"0.05s\",\"timeoutIn\":\"60s\"}}";
+                case "/v1/sessions/s":
+                    return IsChosen ? "{\"id\":\"s\",\"mediaItemsSet\":true}" : "{\"id\":\"s\",\"pollingConfig\":{\"pollInterval\":\"0.05s\",\"timeoutIn\":\"60s\"}}";
                 case "/drive/v3/about":
                     return $"{{\"user\":{{\"emailAddress\":\"sarah@example.com\"}},\"storageQuota\":{{\"limit\":\"115000000000\",\"usage\":\"{Used}\"}}}}";
                 case "/v1/albums":
@@ -76,6 +124,8 @@ namespace Blaze.Tests
         private readonly string _dir = Directory.CreateTempSubdirectory("blaze-app-").FullName;
         private readonly FakeLibrary _library = new();
         private readonly List<string> _opened = new();
+        private GoogleClient? _key;
+        private Action<string>? _browser;
 
         public AppTests() => PowerToys.OverridePath = "";
 
@@ -87,7 +137,7 @@ namespace Blaze.Tests
 
         private string Data => Path.Combine(_dir, "data");
         private string Copies => Path.Combine(_dir, "copies");
-        private AppServices Services() => new(Data, Copies, _library, _opened.Add);
+        private AppServices Services() => new(Data, Copies, _library, url => { _opened.Add(url); _browser?.Invoke(url); }, _key);
 
         private static byte[] Photo(int seed, uint width = 900)
         {
@@ -131,7 +181,7 @@ namespace Blaze.Tests
         private void SignInBefore()
         {
             Directory.CreateDirectory(Data);
-            File.WriteAllText(Path.Combine(Data, "google-login-key.json"), "{\"installed\":{\"client_id\":\"id\",\"client_secret\":\"secret\"}}");
+            _key = new GoogleClient("id", "secret");
             new TokenStore(Path.Combine(Data, "google-login")).Save("refresh");
         }
 
@@ -172,8 +222,8 @@ namespace Blaze.Tests
             Assert.All(model.Batch, t => Assert.Equal("CONFIRMED", t.Badge));
             Assert.Equal(2, model.Batch.Count); // the second batch
             Assert.Equal(12, _library.Names.Count());
-            Assert.All(_library.Names, n => Assert.EndsWith("_blaze.jpg", n));
-            Assert.StartsWith("Blaze_Shrunk", Assert.Single(_library.Albums));
+            Assert.All(_library.Names, n => Assert.EndsWith("_blazzz.jpg", n));
+            Assert.StartsWith("Blazzz_Shrunk", Assert.Single(_library.Albums));
             Assert.Empty(Directory.GetFiles(Copies, "*", SearchOption.AllDirectories)); // Google has them
             Assert.Equal(original, File.ReadAllBytes(zip));
 
@@ -287,10 +337,9 @@ namespace Blaze.Tests
         [AvaloniaFact]
         public async Task Wrong_files_are_explained()
         {
-            string bad = Path.Combine(_dir, "bad.zip"), text = Path.Combine(_dir, "a.txt"), key = Path.Combine(_dir, "key.json");
+            string bad = Path.Combine(_dir, "bad.zip"), text = Path.Combine(_dir, "a.txt");
             File.WriteAllText(bad, "x");
             File.WriteAllText(text, "x");
-            File.WriteAllText(key, "{\"web\":{}}");
             using MainViewModel model = new(Services());
             await model.AddPhotosAsync(new[] { bad });
             Assert.Contains("bad.zip", model.Error);
@@ -298,12 +347,83 @@ namespace Blaze.Tests
             Assert.Contains("no photos", model.Error);
             Assert.False(model.CanContinue);
 
+            Assert.Throws<InvalidDataException>(() => GoogleClient.Parse("{\"web\":{}}"));
+        }
+
+        /// <summary>A browser in which the person agrees to sign in, and presses Done on the photo page.</summary>
+        private void Browse(Action? done = null) => _browser = url => _ = Task.Run(async () =>
+        {
+            if (url.StartsWith("https://accounts.google.com/"))
+            {
+                var query = System.Web.HttpUtility.ParseQueryString(new Uri(url).Query);
+                using HttpClient browser = new(new HttpClientHandler { UseProxy = false });
+                await browser.GetAsync($"{query["redirect_uri"]}?code=c&state={query["state"]}");
+            }
+            else if (url.Contains("/picker/"))
+            {
+                done?.Invoke();
+                _library.IsChosen = done != null;
+            }
+        });
+
+        [AvaloniaFact]
+        public async Task Signing_in_leads_straight_to_choosing_photos()
+        {
+            _key = new GoogleClient("id", "secret");
+            _library.Chosen.AddRange(new[] { ("a.jpg", "PHOTO", Photo(1)), ("clip.jpg", "PHOTO", Photo(2)), ("noending", "PHOTO", Photo(3)), ("v.mp4", "VIDEO", new byte[5]) });
+            Browse(() => { });
+            using MainViewModel model = new(Services());
+            bool returned = false;
+            model.Returned += () => returned = true;
+
             await model.SignInCommand.ExecuteAsync(null);
-            Assert.True(model.IsSettingsOpen); // no key yet
-            model.UseKey(key);
-            Assert.Contains("Desktop app", model.KeyError);
-            model.UseKey(text);
-            Assert.Contains("not the JSON", model.KeyError);
+
+            Assert.Equal((2, true, true), (model.Step, returned, model.IsSignedIn));
+            Assert.Contains("Videos left out: 1", model.Error);
+            Assert.Equal(new[] { "a.jpg", "clip.jpg", "noending.jpg" }, model.Shown.Select(p => p.Name).Order());
+            Assert.Contains("clip", model.Shown.Single(p => p.Name == "clip.jpg").Badge); // left alone: Google leaves the clip out
+            Assert.Equal("50", _library.MaxPhotos);
+            Assert.True(model.LocationRemoved);
+            Assert.True(_library.SessionClosed);
+
+            await model.StartShrinkingCommand.ExecuteAsync(null);
+            Assert.Equal(2, model.Originals.Count);
+            Assert.True(model.OriginalsHaveLocation);
+            using MainViewModel again = new(Services());
+            Assert.All(again.Originals, o => Assert.True(o.LocationRemoved)); // the warning survives a restart
+        }
+
+        [AvaloniaFact]
+        public async Task Choosing_can_be_cancelled_and_photos_that_do_not_arrive_are_reported()
+        {
+            SignInBefore();
+            Browse();
+            using MainViewModel model = new(Services());
+            await model.StartAsync();
+            Task choosing = model.ChooseFromGoogleCommand.ExecuteAsync(null);
+            Assert.True(model.IsChoosing);
+            await Task.Delay(200);
+            model.CancelChoosingCommand.Execute(null);
+            await choosing;
+            Assert.Equal((false, 1, "", true), (model.IsChoosing, model.Step, model.Error, model.CanChoose));
+
+            _library.Chosen.AddRange(new[] { ("a.jpg", "PHOTO", Photo(1)), ("b.jpg", "PHOTO", Photo(2)) });
+            _library.Fail = path => path == "/pick/1=d" ? HttpStatusCode.NotFound : null;
+            Browse(() => { });
+            await model.ChooseFromGoogleCommand.ExecuteAsync(null);
+            Assert.Equal("a.jpg", Assert.Single(model.Shown).Name);
+            Assert.Contains("1 photo didn't arrive", model.Error);
+        }
+
+        [AvaloniaFact]
+        public async Task Without_a_built_in_key_signing_in_is_explained()
+        {
+            using MainViewModel model = new(Services());
+            if (Services().Login == null) // a build of your own can have one
+            {
+                await model.SignInCommand.ExecuteAsync(null);
+                Assert.Contains("login key", model.Error);
+            }
         }
 
         [AvaloniaFact]

@@ -28,6 +28,13 @@ public partial class MainWindow : Window
         Minimize.Click += (_, _) => WindowState = WindowState.Minimized;
         Maximize.Click += (_, _) => ToggleMaximized();
         CloseWindow.Click += (_, _) => Close();
+        DataContextChanged += (_, _) =>
+        {
+            if (DataContext is MainViewModel model)
+            {
+                model.Returned += Activate;
+            }
+        };
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape && DataContext is MainViewModel model)

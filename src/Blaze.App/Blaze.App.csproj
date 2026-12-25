@@ -4,8 +4,10 @@
     <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>Blaze</AssemblyName>
     <RootNamespace>Blaze.App</RootNamespace>
-    <Authors>Blaze</Authors>
-    <Version>0.2.0</Version>
+    <Authors>Blazzz</Authors>
+    <Product>Blazzz Cloud Photos Compressor</Product>
+    <AssemblyTitle>Blazzz Cloud Photos Compressor</AssemblyTitle>
+    <Version>0.3.0</Version>
     <ApplicationIcon>Assets/blaze.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -22,6 +24,8 @@
   </ItemGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets/**" />
+    <!-- Not in the repository: see README -->
+    <EmbeddedResource Include="../../google-login-key.json" LogicalName="google-login-key" Condition="Exists('../../google-login-key.json')" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Blaze.Tests" />

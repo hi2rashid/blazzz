@@ -33,15 +33,10 @@
             <TextBlock Classes="head" Text="SETTINGS" FontSize="17" VerticalAlignment="Center" />
             <Button Grid.Column="1" Content="Close" Command="{Binding CloseSettingsCommand}" />
           </Grid>
-          <TextBlock Text="Google login key" FontSize="16" FontWeight="SemiBold" />
-          <TextBlock Classes="muted" TextWrapping="Wrap" Text="Google needs every app to have its own key before anyone can sign in. You make it once, and it stays on this PC." />
-          <TextBlock TextWrapping="Wrap" LineHeight="22" Text="1. In Google Cloud, create a project and turn on the Photos Library API. Turn on the Google Drive API too if you want the storage bar.&#10;2. Create an OAuth client ID of type &quot;Desktop app&quot; and add yourself as a test user.&#10;3. Download its JSON file and choose it here." />
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <Button Content="Open Google Cloud" Command="{Binding OpenGoogleCloudCommand}" />
-            <Button x:Name="ChooseKey" Classes="hot" Content="Choose the JSON file..." IsEnabled="{Binding !IsRunning}" />
-            <TextBlock Classes="accent" Text="{Binding KeyText}" VerticalAlignment="Center" />
-          </StackPanel>
-          <TextBlock Text="{Binding KeyError}" Foreground="{StaticResource Warn}" TextWrapping="Wrap" IsVisible="{Binding KeyError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <TextBlock Text="Google account" FontSize="16" FontWeight="SemiBold" />
+          <TextBlock Text="{Binding Email}" />
+          <TextBlock Classes="muted" TextWrapping="Wrap" Text="This app only sees the photos you choose and the copies it uploads. It can't delete anything from your library." />
+          <Button Content="Disconnect" Command="{Binding SignOutCommand}" IsVisible="{Binding IsSignedIn}" IsEnabled="{Binding !IsRunning}" />
           <TextBlock Text="Compressor" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" />
           <TextBlock Classes="muted" Text="{Binding EngineText, Mode=OneTime}" TextWrapping="Wrap" />
         </StackPanel>

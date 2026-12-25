@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:Blaze.App" x:Class="Blaze.App.Views.ReclaimView" x:DataType="vm:MainViewModel">
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:Blaze.App" xmlns:b="using:Blaze" x:Class="Blaze.App.Views.ReclaimView" x:DataType="vm:MainViewModel">
   <DockPanel>
     <vm:BrushedBorder DockPanel.Dock="Bottom" Background="{StaticResource Silver}" BorderBrush="#E3E6EA" BorderThickness="0,1,0,0" Padding="28,15">
       <Grid ColumnDefinitions="*,Auto,Auto">
@@ -17,7 +17,10 @@
         <TextBlock Classes="title" Text="RECLAIM YOUR STORAGE" />
         <TextBlock Classes="muted" FontSize="15.5" TextWrapping="Wrap" Text="Google Photos has confirmed a smaller copy of every photo below. Delete each original yourself, then tick it here." />
         <Border Background="#3A2C22" BorderBrush="#9A5A30" BorderThickness="1" CornerRadius="7" Padding="12,9" Margin="0,4,0,0">
-          <TextBlock TextWrapping="Wrap" FontSize="13"><Run Text="Keep the copy: " FontWeight="SemiBold" /><Run Text="its name ends in _blaze.jpg and it is in a Blaze_Shrunk album. The original has the name shown below." /></TextBlock>
+          <TextBlock TextWrapping="Wrap" FontSize="13"><Run Text="Keep the copy: " FontWeight="SemiBold" /><Run Text="{x:Static b:AppName.KEEP_THE_COPY}" /></TextBlock>
+        </Border>
+        <Border Background="#3A2E14" BorderBrush="{StaticResource Warn}" BorderThickness="1" CornerRadius="7" Padding="12,9" IsVisible="{Binding OriginalsHaveLocation}">
+          <TextBlock TextWrapping="Wrap" FontSize="13"><Run Text="Check the location first: " FontWeight="SemiBold" /><Run Text="copies marked &quot;No location&quot; don't have it. Deleting the original loses it for good, unless you add the place to the copy in Google Photos." /></TextBlock>
         </Border>
       </StackPanel>
       <vm:BrushedBorder Grid.Column="1" Background="#3C434D" BorderBrush="#8E97A3" BorderThickness="1.5" CornerRadius="10" Padding="24,18" BoxShadow="0 4 14 0 #80000000" VerticalAlignment="Top">
@@ -51,7 +54,10 @@
                   <Border Width="92" Height="60" CornerRadius="5" ClipToBounds="True" Background="{StaticResource Well}"><Image Source="{Binding Thumbnail}" Stretch="UniformToFill" /></Border>
                   <StackPanel Grid.Column="1" Margin="14,0" VerticalAlignment="Center" Spacing="4">
                     <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Classes="muted" Text="{Binding TakenText}" FontSize="13" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                      <TextBlock Classes="muted" Text="{Binding TakenText}" FontSize="13" />
+                      <TextBlock Text="No location in the copy" Foreground="{StaticResource Warn}" FontSize="13" IsVisible="{Binding LocationRemoved}" />
+                    </StackPanel>
                   </StackPanel>
                   <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="4">
                     <TextBlock Text="{Binding SizeText}" FontFeatures="+tnum" />

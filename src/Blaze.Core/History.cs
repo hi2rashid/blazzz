@@ -6,6 +6,8 @@ namespace Blaze
     /// <summary>A photo whose copy Google Photos has confirmed. Its original can be deleted.</summary>
     internal sealed record FinishedPhoto(string Name, string Hash, long Before, long After, DateTime? Taken, DateTime FinishedUtc, string? CopyLink)
     {
+        /// <summary>The copy has no location, because Google removed it from the photo before Blaze got it.</summary>
+        public bool LocationRemoved { get; init; }
         /// <summary>Ticked by the person: Blaze can't see or delete originals itself.</summary>
         public bool OriginalDeleted { get; set; }
     }

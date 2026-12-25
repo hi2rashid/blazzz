@@ -164,6 +164,7 @@ public sealed partial class OriginalRow : ObservableObject
     public string SavingText => "Frees " + Text.Bytes(Photo.Before);
     public string FinishedText => Photo.FinishedUtc.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture);
     public string StateText => IsDeleted ? "Original deleted" : "Original still in Google Photos";
+    public bool LocationRemoved => Photo.LocationRemoved;
     public bool HasCopy => Photo.CopyLink != null;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(StateText))] private bool _isDeleted;
 

@@ -94,6 +94,9 @@
               <TextBlock TextWrapping="Wrap"><Run Text="Destination: " /><Run Text="{Binding Destination}" /></TextBlock>
             </StackPanel>
           </vm:BrushedBorder>
+          <Border Background="#3A2E14" BorderBrush="{StaticResource Warn}" BorderThickness="1" CornerRadius="7" Padding="12,9" Margin="0,0,0,4" IsVisible="{Binding LocationRemoved}">
+            <TextBlock TextWrapping="Wrap" FontSize="13" Text="No location in the copies: Google removed it when you chose these photos." />
+          </Border>
           <Button Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Height="48" Command="{Binding StartShrinkingCommand}" IsEnabled="{Binding CanStart}">
             <StackPanel Orientation="Horizontal" Spacing="9">
               <PathIcon Data="{StaticResource Icon.flash}" Foreground="#FFC24D" Width="13" Height="20" />

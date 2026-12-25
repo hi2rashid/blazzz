@@ -11,10 +11,10 @@ namespace Blaze.Google
     /// <summary>The "Desktop app" client made in Google Cloud. Google does not treat its secret as confidential.</summary>
     internal sealed record GoogleClient(string Id, string Secret)
     {
-        /// <summary>Reads the client_secret_….json file that Google Cloud offers for download.</summary>
-        public static GoogleClient Load(string path)
+        /// <summary>Reads the text of the client_secret_….json file that Google Cloud offers for download.</summary>
+        public static GoogleClient Parse(string json)
         {
-            JToken? installed = JObject.Parse(File.ReadAllText(path))["installed"];
+            JToken? installed = JObject.Parse(json)["installed"];
             string? id = (string?)installed?["client_id"];
             string? secret = (string?)installed?["client_secret"];
             return string.IsNullOrEmpty(id) || string.IsNullOrEmpty(secret)
@@ -39,12 +39,12 @@ namespace Blaze.Google
         private const string AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
         private const string TOKEN_URL = "https://oauth2.googleapis.com/token";
 
-        /// <summary>Upload, and read or edit only what this app uploaded. It can't see or change anything else.</summary>
+        /// <summary>See what the person chooses on Google's page, upload, and read only what this app uploaded.</summary>
         public static readonly string[] SCOPES =
         {
+            "https://www.googleapis.com/auth/photospicker.mediaitems.readonly",
             "https://www.googleapis.com/auth/photoslibrary.appendonly",
             "https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata",
-            "https://www.googleapis.com/auth/photoslibrary.edit.appcreateddata",
         };
 
         /// <summary>Drive's most limited permission. It shows how full the account is, and none of the person's files. Optional.</summary>
@@ -101,10 +101,10 @@ namespace Blaze.Google
             string[] granted = ((string?)answer["scope"] ?? "").Split(' ');
             if (SCOPES.Except(granted).Any())
             {
-                throw new GoogleLoginException("Not all permissions were ticked on Google's page. Sign in again and tick every box.");
+                throw new GoogleLoginException("Not all permissions were ticked on Google's page. Connect again and tick every box.");
             }
 
-            _store.Save((string?)answer["refresh_token"] ?? throw new GoogleLoginException("Google did not keep you signed in. Sign in again."));
+            _store.Save((string?)answer["refresh_token"] ?? throw new GoogleLoginException("Google did not keep the connection. Connect again."));
         }
 
         public void SignOut()
@@ -121,7 +121,7 @@ namespace Blaze.Google
                 return _accessToken;
             }
 
-            string refresh = _store.Load() ?? throw new GoogleLoginException("Sign in with Google first.");
+            string refresh = _store.Load() ?? throw new GoogleLoginException("Connect Google Photos first.");
             await TokenAsync(new()
             {
                 ["client_id"] = _client.Id,
@@ -150,10 +150,10 @@ namespace Blaze.Google
                 if ((string?)json?["error"] == "invalid_grant")
                 {
                     SignOut();
-                    throw new GoogleLoginException("Your Google sign-in has expired. Sign in again.");
+                    throw new GoogleLoginException("The connection to Google Photos has expired. Connect again.");
                 }
 
-                throw new GoogleLoginException($"Google sign-in failed ({(int)response.StatusCode} {(string?)json?["error"]}).");
+                throw new GoogleLoginException($"Connecting to Google Photos failed ({(int)response.StatusCode} {(string?)json?["error"]}).");
             }
 
             _accessToken = token;
@@ -193,7 +193,7 @@ namespace Blaze.Google
                 System.Collections.Specialized.NameValueCollection query = context.Request.QueryString;
                 bool ours = query["state"] == state && (query["code"] ?? query["error"]) != null;
                 byte[] page = Encoding.UTF8.GetBytes(ours
-                    ? query["error"] == null ? "Signed in. You can close this page and go back to the app." : "Not signed in. Go back to the app to try again."
+                    ? query["error"] == null ? "Connected. The page to choose photos opens next. You can close this one." : "Not connected. Go back to the app to try again."
                     : "Not found.");
                 context.Response.StatusCode = ours ? 200 : 404;
                 context.Response.ContentType = "text/plain; charset=utf-8";
@@ -205,7 +205,7 @@ namespace Blaze.Google
                     continue; // the browser's icon request, or another program trying the port
                 }
 
-                return query["code"] ?? throw new GoogleLoginException("Google sign-in was cancelled.");
+                return query["code"] ?? throw new GoogleLoginException("Connecting to Google Photos was cancelled.");
             }
         }
 

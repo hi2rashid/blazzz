@@ -17,7 +17,7 @@ internal sealed class AppServices
     private readonly string _data;
     private readonly HttpClient _http;
 
-    public AppServices(string dataFolder, string copiesFolder, HttpMessageHandler? network = null, Action<string>? openUrl = null)
+    public AppServices(string dataFolder, string copiesFolder, HttpMessageHandler? network = null, Action<string>? openUrl = null, GoogleClient? key = null)
     {
         _data = Directory.CreateDirectory(dataFolder).FullName;
         CopiesFolder = copiesFolder;
@@ -25,22 +25,24 @@ internal sealed class AppServices
         Open = openUrl ?? (target => Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose());
         History = new History(Path.Combine(_data, "history.json"));
         Settings = LoadSettings();
-        LoadLogin();
+        if ((key ?? BuiltInKey()) is GoogleClient client)
+        {
+            Login = new GoogleLogin(client, _http, new TokenStore(Path.Combine(_data, "google-login")), Open);
+        }
     }
 
     public static AppServices Default() => new(
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Blaze"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName.NAME),
         // Not in Pictures: OneDrive often backs that folder up, which would upload every copy.
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Blaze copies"));
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), AppName.NAME + " copies"));
 
     public string CopiesFolder { get; }
     public Action<string> Open { get; }
     public History History { get; }
     public AppSettings Settings { get; }
-    /// <summary>Null until the person has added their Google login key.</summary>
-    public GoogleLogin? Login { get; private set; }
+    /// <summary>Null when Blaze was built without a Google login key.</summary>
+    public GoogleLogin? Login { get; }
 
-    private string KeyPath => Path.Combine(_data, "google-login-key.json");
     private string SettingsPath => Path.Combine(_data, "settings.json");
     private string ThumbnailPath(string hash) => Path.Combine(_data, "thumbnails", hash + ".jpg");
 
@@ -48,19 +50,12 @@ internal sealed class AppServices
 
     public void SaveSettings() => DurableFile.WriteAllText(SettingsPath, JsonConvert.SerializeObject(Settings, Formatting.Indented));
 
-    /// <summary>Checks the key file from Google Cloud and keeps a copy in the app's own folder.</summary>
-    public void UseKey(string path)
-    {
-        GoogleClient.Load(path);
-        Login?.SignOut();
-        File.Copy(path, KeyPath, true);
-        LoadLogin();
-    }
-
     public Task<GoogleAccount> AccountAsync(string accessToken, CancellationToken cancellationToken) => GoogleAccount.LoadAsync(_http, accessToken, cancellationToken);
 
+    public PhotosPicker Picker() => new(_http, Login!.AccessTokenAsync, Open);
+
     public IUploader Uploader(GoogleAccount account) =>
-        new AlbumUploader(new PhotosApi(_http, Login!.AccessTokenAsync), $"Blaze_Shrunk {DateTime.Now:yyyy-MM-dd HH-mm}", account);
+        new AlbumUploader(new PhotosApi(_http, Login!.AccessTokenAsync), $"{AppName.ALBUM} {DateTime.Now:yyyy-MM-dd HH-mm}", account);
 
     public void SaveThumbnail(PhotoFile file)
     {
@@ -73,16 +68,17 @@ internal sealed class AppServices
 
     public byte[]? LoadThumbnail(string hash) => File.Exists(ThumbnailPath(hash)) ? File.ReadAllBytes(ThumbnailPath(hash)) : null;
 
-    private void LoadLogin()
+    /// <summary>google-login-key.json from the top folder of the source, put into the program when it is built.</summary>
+    private static GoogleClient? BuiltInKey()
     {
-        try
+        using Stream? stream = typeof(AppServices).Assembly.GetManifestResourceStream("google-login-key");
+        if (stream == null)
         {
-            Login = File.Exists(KeyPath) ? new GoogleLogin(GoogleClient.Load(KeyPath), _http, new TokenStore(Path.Combine(_data, "google-login")), Open) : null;
+            return null;
         }
-        catch (Exception e) when (e is JsonException or InvalidDataException)
-        {
-            Login = null;
-        }
+
+        using StreamReader reader = new(stream);
+        return GoogleClient.Parse(reader.ReadToEnd());
     }
 
     private AppSettings LoadSettings()

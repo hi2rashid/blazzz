@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using Blaze.Google;
 using ImageMagick;
 
 namespace Blaze
@@ -17,6 +18,8 @@ namespace Blaze
         /// <summary>SHA-256 of the file: the same photo is the same, whatever its name.</summary>
         public string Hash { get; init; } = "";
         public DateTime? Taken { get; init; }
+        /// <summary>It came through Google, which removes the location; whether there was one is unknown.</summary>
+        public bool LocationRemoved { get; init; }
         /// <summary>Why Blaze can't shrink it; null when it can.</summary>
         public string? NotYet { get; init; }
         /// <summary>Expected size at each of <see cref="QualityPreset.All"/>.</summary>
@@ -30,12 +33,13 @@ namespace Blaze
     internal sealed record ScanProgress(int Found, double Fraction);
 
     /// <summary>
-    /// Where the photos come from: files on this PC, or the .zip files that the Google Photos website gives for several
-    /// photos. Another source only has to return the same list.
+    /// Where the photos come from: chosen in Google Photos, files on this PC, or the .zip files that the Google Photos
+    /// website gives for several photos.
     /// </summary>
     internal static class PhotoSource
     {
         public const int MAX_FILES = 500;
+        private const string CLIP_LOST = "Live Photo: its clip would be lost";
 
         private static readonly string[] JPEG = { ".jpg", ".jpeg" };
         private static readonly string[] OTHER_PHOTOS = { ".heic", ".heif", ".png", ".webp", ".gif", ".avif", ".tif", ".tiff", ".bmp", ".dng" };
@@ -65,10 +69,34 @@ namespace Blaze
 
             if (files.Count == 0)
             {
-                throw new InvalidDataException("There are no photos in what you chose. Blaze takes photos, or the .zip file from the Google Photos website.");
+                throw new InvalidDataException($"There are no photos in what you chose. {AppName.NAME} takes photos, or the .zip file from the Google Photos website.");
             }
 
-            HashSet<string> clips = files.Where(f => IsOneOf(f.Path, VIDEOS)).Select(f => Path.GetFileNameWithoutExtension(f.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return Read(files, progress, cancellationToken);
+        }
+
+        /// <summary>The same for photos that Google delivered.</summary>
+        public static IReadOnlyList<PhotoFile> Open(IEnumerable<PickedPhoto> photos, IProgress<ScanProgress>? progress = null, CancellationToken cancellationToken = default)
+        {
+            Dictionary<string, bool> hasClip = photos.ToDictionary(p => p.Path, p => p.HasClip);
+            return Read(photos.Select(p => (p.Name, p.Path)).ToList(), progress, cancellationToken).Select(p =>
+            {
+                bool clip = p.NotYet == null && hasClip[p.Path];
+                return p with { LocationRemoved = true, NotYet = clip ? CLIP_LOST : p.NotYet, Estimates = clip ? Array.Empty<long>() : p.Estimates };
+            }).ToList();
+        }
+
+        /// <summary>The name with an ending that fits, when Google's has none.</summary>
+        public static string NameFor(string? name, string? mimeType)
+        {
+            name = string.IsNullOrWhiteSpace(name) ? "photo" : name;
+            string type = mimeType?.Split('/')[^1].ToLowerInvariant() ?? "";
+            return KindOf(name) == MediaKind.Photo ? name : name + "." + (type is "jpeg" or "" ? "jpg" : type);
+        }
+
+        private static IReadOnlyList<PhotoFile> Read(List<(string Name, string Path)> files, IProgress<ScanProgress>? progress, CancellationToken cancellationToken)
+        {
+            HashSet<string> clips = files.Where(f => IsOneOf(f.Name, VIDEOS)).Select(f => Path.GetFileNameWithoutExtension(f.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, PhotoFile> found = new();
             int done = 0;
             object gate = new();
@@ -101,7 +129,7 @@ namespace Blaze
                 List<ZipArchiveEntry> entries = zip.Entries.Where(e => KindOf(e.Name) != null).ToList();
                 if (entries.Count > MAX_FILES)
                 {
-                    throw new InvalidDataException($"{Path.GetFileName(zipPath)} has {entries.Count} files. Blaze takes up to {MAX_FILES} at a time.");
+                    throw new InvalidDataException($"{Path.GetFileName(zipPath)} has {entries.Count} files. {AppName.NAME} takes up to {MAX_FILES} at a time.");
                 }
 
                 string folder = Directory.CreateDirectory(Path.Combine(unpackTo, Guid.NewGuid().ToString("N"))).FullName;
@@ -122,7 +150,7 @@ namespace Blaze
         private static PhotoFile Read(string name, string path, HashSet<string> clips)
         {
             using FileStream stream = File.OpenRead(path);
-            PhotoFile file = new(name, path, stream.Length, KindOf(name)!.Value) { Hash = Convert.ToHexString(SHA256.HashData(stream)) };
+            PhotoFile file = new(name, path, stream.Length, KindOf(name) ?? MediaKind.Photo) { Hash = Convert.ToHexString(SHA256.HashData(stream)) };
             if (file.Kind == MediaKind.Video)
             {
                 return file with { NotYet = "Videos coming soon" };
@@ -130,7 +158,7 @@ namespace Blaze
 
             bool jpeg = IsOneOf(name, JPEG);
             string? notYet = jpeg == false ? $"{Path.GetExtension(name)[1..].ToUpperInvariant()} coming soon"
-                : clips.Contains(Path.GetFileNameWithoutExtension(name)) ? "Live Photo: its clip would be lost" : null;
+                : clips.Contains(Path.GetFileNameWithoutExtension(name)) ? CLIP_LOST : null;
             try
             {
                 using MagickImage image = new(path);

@@ -6,7 +6,6 @@ using Blaze.Google;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ImageMagick;
-using Newtonsoft.Json;
 
 namespace Blaze.App;
 
@@ -32,9 +31,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _temp = services.NewTempFolder();
         Qualities = new QualityOption[]
         {
-            new(QualityPreset.Optimal, "Optimal Savings (Recommended)", "up to 12 megapixels, good quality"),
-            new(QualityPreset.Maximum, "Maximum Savings", "up to 8 megapixels, high compression"),
-            new(QualityPreset.Balanced, "Balanced", "up to 16 megapixels, light compression"),
+            new(QualityPreset.Optimal, "Optimal Savings (Recommended)", "up to 12 MP, good quality"),
+            new(QualityPreset.Maximum, "Maximum Savings", "up to 8 MP, high compression"),
+            new(QualityPreset.Balanced, "Balanced", "up to 16 MP, light compression"),
         };
         _quality = Qualities.FirstOrDefault(q => q.Preset.Name == services.Settings.Quality) ?? Qualities[0];
         _quality.IsSelected = true;
@@ -113,26 +112,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     // ---- 01 Welcome: the account
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SignInText))] private bool _isSignedIn;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SignInText))] private bool _isSigningIn;
-    [ObservableProperty] private string _email = "Not signed in";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanChoose), nameof(CanSignIn))] private bool _isSignedIn;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SignInText), nameof(CanSignIn))] private bool _isSigningIn;
+    [ObservableProperty] private string _email = "Not connected";
     [ObservableProperty] private string _storageText = "";
     [ObservableProperty] private string _storageNote = "";
     [ObservableProperty] private double _storagePercent;
     [ObservableProperty] private bool _hasStorage;
 
-    public string SignInText => IsSigningIn ? "Waiting for your browser..." : "Sign in with Google";
+    public bool CanSignIn => IsSignedIn == false && IsSigningIn == false;
+    public bool CanChoose => IsSignedIn && IsScanning == false;
+    public string SignInText => IsSigningIn ? "Waiting for your browser..." : "Connect Google Photos";
 
     [RelayCommand]
     private async Task SignInAsync()
     {
         if (_services.Login == null)
         {
-            IsSettingsOpen = true;
+            Error = $"This copy of {AppName.NAME} has no Google login key built in yet, so it can't connect to Google Photos. You can still use photos from this PC.";
             return;
         }
 
         await ConnectAsync(signIn: true);
+        await ChooseFromGoogleAsync();
     }
 
     [RelayCommand]
@@ -179,7 +181,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (HttpRequestException)
         {
-            Error = "Google can't be reached. Check your internet connection and sign in again.";
+            Error = "Google can't be reached. Check your internet connection and connect again.";
             ShowAccount(false, GoogleAccount.Unknown);
         }
         finally
@@ -193,7 +195,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         _account = account;
         IsSignedIn = signedIn;
-        Email = signedIn ? account.Email ?? "Google account" : "Not signed in";
+        Email = signedIn ? account.Email ?? "Google account" : "Not connected";
         HasStorage = signedIn && account is { Used: not null, Limit: > 0 };
         if (HasStorage)
         {
@@ -207,50 +209,114 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     // ---- 01 Welcome: the photos
 
-    [ObservableProperty] private bool _isScanning;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanChoose))] private bool _isScanning;
+    /// <summary>Google's page is open in the browser.</summary>
+    [ObservableProperty] private bool _isChoosing;
+    /// <summary>The chosen photos came through Google, which removes the location.</summary>
+    [ObservableProperty] private bool _locationRemoved;
     [ObservableProperty] private double _scanPercent;
     [ObservableProperty] private string _scanTitle = "No photos yet";
-    [ObservableProperty] private string _scanDetail = "Add a .zip file or some photos to continue";
+    [ObservableProperty] private string _scanDetail = "";
     [ObservableProperty] private bool _canContinue;
 
-    [RelayCommand]
-    private void OpenGooglePhotos() => _services.Open("https://photos.google.com/");
+    /// <summary>Asks for the window to come back to the front, after the person has been in their browser.</summary>
+    internal event Action? Returned;
 
-    internal async Task AddPhotosAsync(IReadOnlyList<string> paths)
+    internal Task AddPhotosAsync(IReadOnlyList<string> paths) => paths.Count == 0 ? Task.CompletedTask
+        : LoadAsync("Opening your photos...", (progress, token) => Task.Run(() => PhotoSource.Open(paths, _temp, progress, token), token));
+
+    /// <summary>Opens Google's page to choose photos, and goes on to the dashboard with them.</summary>
+    [RelayCommand]
+    private async Task ChooseFromGoogleAsync()
     {
-        if (IsScanning || IsRunning || paths.Count == 0)
+        if (IsSignedIn == false || IsScanning || IsRunning)
         {
             return;
         }
 
+        PickedPhotos? picked = null;
+        IsChoosing = true;
+        bool loaded = await LoadAsync("Waiting for you to choose photos in your browser...", async (progress, token) =>
+        {
+            picked = await _services.Picker().PickAsync(Path.Combine(_temp, Guid.NewGuid().ToString("N")), () =>
+            {
+                (IsChoosing, ScanTitle) = (false, "Getting your photos from Google...");
+                Returned?.Invoke();
+            }, progress, token);
+            if (picked.Photos.Count == 0)
+            {
+                throw new InvalidDataException(picked.Failed > 0 ? "Google did not deliver your photos. Choose them again."
+                    : picked.Videos > 0 ? $"You chose only videos. {AppName.NAME} can shrink photos for now." : "You didn't choose any photos.");
+            }
+
+            ScanTitle = "Checking your photos...";
+            return await Task.Run(() => PhotoSource.Open(picked.Photos, progress, token), token);
+        });
+        IsChoosing = false;
+        if (loaded)
+        {
+            Step = 2;
+            Error = string.Join(" ", new[]
+            {
+                picked!.Failed > 0 ? $"{Text.Photos(picked.Failed)} didn't arrive from Google. Choose again to add what is missing." : "",
+                picked.Videos > 0 ? $"Videos left out: {picked.Videos}. {AppName.NAME} can shrink photos for now." : "",
+            }.Where(t => t != ""));
+        }
+    }
+
+    [RelayCommand]
+    private void CancelChoosing() => _scan?.Cancel();
+
+    /// <summary>Replaces the photos. False when that failed; the earlier ones then stay.</summary>
+    private async Task<bool> LoadAsync(string title, Func<IProgress<ScanProgress>, CancellationToken, Task<IReadOnlyList<PhotoFile>>> load)
+    {
+        if (IsScanning || IsRunning)
+        {
+            return false;
+        }
+
         using CancellationTokenSource cancel = _scan = new();
-        (IsScanning, CanContinue, Error, ScanPercent, ScanTitle, ScanDetail) = (true, false, "", 0, "Opening your photos...", "");
+        (IsScanning, CanContinue, Error, ScanPercent, ScanTitle, ScanDetail) = (true, false, "", 0, title, "");
         Progress<ScanProgress> progress = new(p =>
         {
             if (IsScanning)
             {
                 ScanPercent = p.Fraction * 100;
-                ScanDetail = $"Found {p.Found:N0} files  •  {ScanPercent:0}% scanned";
+                ScanDetail = $"{Text.Photos(p.Found)}  •  {ScanPercent:0}%";
             }
         });
         try
         {
-            IReadOnlyList<PhotoFile> files = await Task.Run(() => PhotoSource.Open(paths, _temp, progress, cancel.Token), cancel.Token);
+            IReadOnlyList<PhotoFile> files = await load(progress, cancel.Token);
             _photos.Clear();
             _photos.AddRange(files.Select(f => new PhotoTile(f, ShowTotals)));
             int ready = _photos.Count(p => p.CanShrink);
             (ScanPercent, ScanTitle) = (100, $"{Text.Photos(ready)} ready");
             ScanDetail = _photos.Count > ready ? $"Can't be shrunk yet: {_photos.Count - ready:N0}" : Text.Bytes(files.Sum(f => f.Size));
+            LocationRemoved = files.Any(f => f.LocationRemoved);
             CanContinue = true;
             ShowAll = false;
             ShowPhotos();
             ShowTotals();
+            return true;
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException)
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException
+            or GoogleLoginException or PhotosApiException or HttpRequestException)
         {
-            Error = e is OperationCanceledException ? "" : e.Message;
+            if (e is GoogleLoginException)
+            {
+                ShowAccount(false, GoogleAccount.Unknown);
+            }
+
+            Error = e switch
+            {
+                OperationCanceledException => cancel.IsCancellationRequested ? "" : "Google took too long to answer. Try again.",
+                HttpRequestException => "Google can't be reached. Check your internet connection and try again.",
+                _ => e.Message,
+            };
             CanContinue = _photos.Count > 0;
             (ScanPercent, ScanTitle, ScanDetail) = (0, CanContinue ? "Your earlier photos are still here" : "No photos yet", "");
+            return false;
         }
         finally
         {
@@ -367,10 +433,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         VideosText = $"Videos: {Text.Bytes(videos)}";
         VideosNote = " (Videos coming soon)";
         CountText = selected.Count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
-        Destination = IsSignedIn ? "New 'Blaze_Shrunk' album in Google Photos" : "Folder on this PC";
+        Destination = IsSignedIn ? $"New '{AppName.ALBUM}' album in Google Photos" : "Folder on this PC";
         StartNote = IsSignedIn
             ? "Safe & verified: Originals are untouched until you review and delete them in Step 04."
-            : "You're not signed in, so the smaller copies stay on this PC and nothing is uploaded.";
+            : "Google Photos isn't connected, so the smaller copies stay on this PC and nothing is uploaded.";
         CanStart = selected.Count > 0 && IsRunning == false;
     }
 
@@ -492,7 +558,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         (IsRunning, IsPaused, HasRun, CanRetry, CanReview, CanOpenCopies, RunTitle) = (true, false, true, false, false, false, "SHRINKING YOUR PHOTOS...");
         SavedLabel = _uploads ? "READY TO RECLAIM" : "SMALLER ON THIS PC";
-        RunFooter = _uploads ? "Safe & verified: Originals on Google Photos are untouched until you delete them in Step 04." : $"Not signed in: the copies are saved in {_copies}";
+        RunFooter = _uploads ? "Safe & verified: Originals on Google Photos are untouched until you delete them in Step 04." : $"Google Photos isn't connected: the copies are saved in {_copies}";
         Step = 3;
         ShowBatch(runner, 0);
         ShowRun();
@@ -600,6 +666,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<OriginalRow> Originals { get; } = new();
     public ObservableCollection<OriginalRow> Finished { get; } = new();
     [ObservableProperty] private bool _hasOriginals;
+    [ObservableProperty] private bool _originalsHaveLocation;
     [ObservableProperty] private string _reclaimText = "0 MB";
     [ObservableProperty] private string _reclaimDetail = "";
     [ObservableProperty] private double _reclaimPercent;
@@ -617,6 +684,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         HasOriginals = Originals.Count > 0;
+        OriginalsHaveLocation = Originals.Any(o => o.LocationRemoved);
         ShowReclaim();
     }
 
@@ -680,42 +748,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // ---- Settings
 
     [ObservableProperty] private bool _isSettingsOpen;
-    [ObservableProperty] private string _keyError = "";
 
-    public string KeyText => _services.Login == null ? "No login key yet" : "Login key added";
-    public string EngineText => PowerToys.Find() is string path ? $"PowerToys found: {path}" : "PowerToys Image Resizer was not found. Blaze uses its own compressor.";
+    public string EngineText => PowerToys.Find() is string path ? $"PowerToys found: {path}" : $"PowerToys Image Resizer was not found. {AppName.NAME} uses its own compressor.";
 
     [RelayCommand]
-    private void OpenSettings()
-    {
-        KeyError = "";
-        IsSettingsOpen = true;
-    }
+    private void OpenSettings() => IsSettingsOpen = true;
 
     [RelayCommand]
     private void CloseSettings() => IsSettingsOpen = false;
-
-    [RelayCommand]
-    private void OpenGoogleCloud() => _services.Open("https://console.cloud.google.com/apis/credentials");
-
-    internal void UseKey(string path)
-    {
-        if (IsRunning)
-        {
-            return;
-        }
-
-        try
-        {
-            _services.UseKey(path);
-            KeyError = "";
-            ShowAccount(false, GoogleAccount.Unknown);
-        }
-        catch (Exception e) when (e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
-        {
-            KeyError = e is JsonException ? "This is not the JSON file from Google Cloud." : e.Message;
-        }
-
-        OnPropertyChanged(nameof(KeyText));
-    }
 }

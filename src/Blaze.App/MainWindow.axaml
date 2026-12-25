@@ -1,6 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:vm="using:Blaze.App" xmlns:v="using:Blaze.App.Views" x:Class="Blaze.App.MainWindow" x:DataType="vm:MainViewModel"
-        Title="Blaze — Reclaim Google Photos Storage" Icon="avares://Blaze/Assets/blaze.ico"
+        xmlns:vm="using:Blaze.App" xmlns:b="using:Blaze" xmlns:v="using:Blaze.App.Views" x:Class="Blaze.App.MainWindow" x:DataType="vm:MainViewModel"
+        Title="{x:Static b:AppName.TITLE}" Icon="avares://Blaze/Assets/blaze.ico"
         Width="1280" Height="800" MinWidth="1120" MinHeight="700" WindowStartupLocation="CenterScreen" Background="{StaticResource Canvas}"
         ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="NoChrome" ExtendClientAreaTitleBarHeightHint="-1">
   <Panel>

@@ -98,7 +98,7 @@ namespace Blaze
                 }
 
                 File.Move(partPath, outputPath, true);
-                return new ShrinkResult(ShrinkStatus.Shrunk, before, after, powerToys ? "PowerToys" : "Blaze compressor");
+                return new ShrinkResult(ShrinkStatus.Shrunk, before, after, powerToys ? "PowerToys" : AppName.NAME + " compressor");
             }
             catch (Exception e) when (e is MagickException or InvalidDataException or IOException or UnauthorizedAccessException)
             {

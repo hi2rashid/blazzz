@@ -186,7 +186,7 @@ namespace Blaze
                 {
                     MagickImageInfo size = new(copy);
                     UploadedPhoto uploaded = await _uploader.UploadAsync(copy, CloudName(item.File.Name), size.Width, size.Height, new Step(this, item), cancellationToken);
-                    _history.Add(new FinishedPhoto(item.File.Name, item.File.Hash, item.File.Size, item.After!.Value, item.File.Taken, DateTime.UtcNow, uploaded.Link));
+                    _history.Add(new FinishedPhoto(item.File.Name, item.File.Hash, item.File.Size, item.After!.Value, item.File.Taken, DateTime.UtcNow, uploaded.Link) { LocationRemoved = item.File.LocationRemoved });
                     Set(item, PhotoState.Confirmed);
                     File.Delete(copy);
                 }
@@ -206,7 +206,7 @@ namespace Blaze
         }
 
         /// <summary>Different from the original's, so the two can't be mixed up when the original is deleted.</summary>
-        internal static string CloudName(string name) => Path.GetFileNameWithoutExtension(name) + "_blaze.jpg";
+        internal static string CloudName(string name) => Path.GetFileNameWithoutExtension(name) + AppName.COPY_ENDING;
 
         private static string CopyName(PhotoFile file)
         {
