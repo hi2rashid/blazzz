@@ -47,6 +47,7 @@
       </Border>
       <ScrollViewer IsVisible="{Binding HasOriginals}">
         <ItemsControl ItemsSource="{Binding Originals}" Margin="28,0,28,12">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:OriginalRow">
               <Border Classes="card" Padding="9" Margin="0,0,0,10">

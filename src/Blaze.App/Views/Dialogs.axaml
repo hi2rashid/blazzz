@@ -55,6 +55,7 @@
           </Grid>
           <ScrollViewer>
             <ItemsControl ItemsSource="{Binding Finished}">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:OriginalRow">
                   <Border BorderBrush="#39424E" BorderThickness="0,1,0,0" Padding="2,9,14,9">

@@ -7,9 +7,10 @@ namespace Blaze.Google
 {
     internal sealed class PhotosApiException : Exception
     {
-        public PhotosApiException(string message) : base(message)
-        {
-        }
+        public PhotosApiException(string message, bool isBusy = false) : base(message) => IsBusy = isBusy;
+
+        /// <summary>Google allows no more requests for now.</summary>
+        public bool IsBusy { get; }
     }
 
     /// <summary>Requests to one of Google's APIs as the signed-in person.</summary>
@@ -39,6 +40,11 @@ namespace Blaze.Google
         {
             using HttpResponseMessage response = await SendAsync(method, _address + path, content, HttpCompletionOption.ResponseContentRead, cancellationToken);
             string text = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                throw new PhotosApiException("Google allows no more photos for now. Try the rest again later, or tomorrow.", isBusy: true);
+            }
+
             return response.IsSuccessStatusCode ? text : throw new PhotosApiException($"Google Photos answered {(int)response.StatusCode}: {Message(text)}");
         }
 

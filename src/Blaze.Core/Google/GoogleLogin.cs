@@ -193,7 +193,7 @@ namespace Blaze.Google
                 System.Collections.Specialized.NameValueCollection query = context.Request.QueryString;
                 bool ours = query["state"] == state && (query["code"] ?? query["error"]) != null;
                 byte[] page = Encoding.UTF8.GetBytes(ours
-                    ? query["error"] == null ? "Connected. The page to choose photos opens next. You can close this one." : "Not connected. Go back to the app to try again."
+                    ? query["error"] == null ? "Connected. You can close this page and go back to the app." : "Not connected. Go back to the app to try again."
                     : "Not found.");
                 context.Response.StatusCode = ours ? 200 : 404;
                 context.Response.ContentType = "text/plain; charset=utf-8";

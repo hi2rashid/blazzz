@@ -9,12 +9,16 @@ A Windows app that makes the photos in your Google Photos library smaller, so th
 
 ## How it works
 
-1. **Welcome.** Press Connect Google Photos and choose up to 50 photos on Google's own page. You can also use photos, or a .zip file of photos, from your PC.
-2. **Dashboard.** See the largest photos first, tick the ones to shrink, and choose the quality and the batch size (10, 25 or 50). Click a photo to compare before and after.
-3. **Shrinking.** Every photo is compressed, uploaded to a new `Blazzz_Shrunk` album and confirmed.
+1. **Welcome.** Choose a folder on this computer for the work, press Connect Google Photos, and say what you want to shrink. Google's own page then opens, where you choose up to 2,000 photos. You can also use photos, or a .zip file of photos, from your PC.
+2. **Dashboard.** See the largest photos first, with everything selected. Untick what you want to keep, and choose the quality and the batch size (10, 25 or 50). Click a photo to compare before and after.
+3. **Shrinking.** Batch by batch, every photo is downloaded, compressed, uploaded to a new `Blazzz_Shrunk` album and confirmed.
 4. **Reclaim.** Delete each original yourself in Google Photos, then empty the bin.
 
-Without connecting, the smaller copies stay in `Blazzz copies` in your user folder and nothing is uploaded.
+Without connecting, the smaller copies stay in the `Copies` folder inside your work folder and nothing is uploaded.
+
+## Privacy
+
+Photos go only between your computer and your own Google Photos. There is no server, no tracking and no advertising. The program talks to Google's sign-in, Photos and Drive addresses and to nothing else. Downloaded photos are removed from the work folder once they are shrunk, and copies once Google Photos has confirmed them. The history, small previews and the encrypted connection to Google stay in `%LOCALAPPDATA%\Blazzz`.
 
 ## What to know
 
@@ -37,7 +41,7 @@ People who use the app never see this. Whoever builds it makes one key, once:
 
 Never add that file to this repository; `.gitignore` leaves it out. Until Google has verified the app, only test users can connect, and they have to connect again every 7 days.
 
-The connection and the history are kept in `%LOCALAPPDATA%\Blazzz`.
+Google also limits each app to 10,000 upload requests a day for all its users together, which is about 3,300 photos. Larger apps can ask Google for more.
 
 ## Build
 

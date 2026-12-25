@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
-using Blaze.Google;
 using ImageMagick;
 
 namespace Blaze
@@ -17,6 +16,13 @@ namespace Blaze
     {
         /// <summary>SHA-256 of the file: the same photo is the same, whatever its name.</summary>
         public string Hash { get; init; } = "";
+        /// <summary>Where it comes from, when that isn't this PC.</summary>
+        public string? Source { get; init; }
+        /// <summary>Tells photos apart, also before they are downloaded.</summary>
+        public string Key => Source ?? Hash;
+        /// <summary>Downloads the photo; null when it is already on this PC. The result has a path that can be deleted after use.</summary>
+        public Func<CancellationToken, Task<PhotoFile>>? Fetch { get; init; }
+        public Func<CancellationToken, Task<byte[]?>>? FetchThumbnail { get; init; }
         public DateTime? Taken { get; init; }
         /// <summary>It came through Google, which removes the location; whether there was one is unknown.</summary>
         public bool LocationRemoved { get; init; }
@@ -39,6 +45,7 @@ namespace Blaze
     internal static class PhotoSource
     {
         public const int MAX_FILES = 500;
+        public const string VIDEOS_LATER = "Videos coming soon";
         private const string CLIP_LOST = "Live Photo: its clip would be lost";
 
         private static readonly string[] JPEG = { ".jpg", ".jpeg" };
@@ -75,16 +82,21 @@ namespace Blaze
             return Read(files, progress, cancellationToken);
         }
 
-        /// <summary>The same for photos that Google delivered.</summary>
-        public static IReadOnlyList<PhotoFile> Open(IEnumerable<PickedPhoto> photos, IProgress<ScanProgress>? progress = null, CancellationToken cancellationToken = default)
+        /// <summary>The photo as Google delivered it.</summary>
+        public static PhotoFile ReadDownloaded(PhotoFile photo, string path, bool hasClip)
         {
-            Dictionary<string, bool> hasClip = photos.ToDictionary(p => p.Path, p => p.HasClip);
-            return Read(photos.Select(p => (p.Name, p.Path)).ToList(), progress, cancellationToken).Select(p =>
+            PhotoFile file = Read(photo.Name, path, new HashSet<string>(), estimate: false);
+            return file with
             {
-                bool clip = p.NotYet == null && hasClip[p.Path];
-                return p with { LocationRemoved = true, NotYet = clip ? CLIP_LOST : p.NotYet, Estimates = clip ? Array.Empty<long>() : p.Estimates };
-            }).ToList();
+                NotYet = file.NotYet ?? (hasClip ? CLIP_LOST : null), Estimates = photo.Estimates,
+                Source = photo.Source, LocationRemoved = photo.LocationRemoved, Fetch = photo.Fetch, FetchThumbnail = photo.FetchThumbnail,
+            };
         }
+
+        /// <summary>What the name already tells about why Blaze can't shrink a photo.</summary>
+        public static string? NotYet(string name) =>
+            name.EndsWith(AppName.COPY_ENDING, StringComparison.OrdinalIgnoreCase) ? "Already a smaller copy"
+            : IsOneOf(name, JPEG) ? null : $"{Path.GetExtension(name).TrimStart('.').ToUpperInvariant()} coming soon";
 
         /// <summary>The name with an ending that fits, when Google's has none.</summary>
         public static string NameFor(string? name, string? mimeType)
@@ -147,18 +159,17 @@ namespace Blaze
             }
         }
 
-        private static PhotoFile Read(string name, string path, HashSet<string> clips)
+        private static PhotoFile Read(string name, string path, HashSet<string> clips, bool estimate = true)
         {
             using FileStream stream = File.OpenRead(path);
             PhotoFile file = new(name, path, stream.Length, KindOf(name) ?? MediaKind.Photo) { Hash = Convert.ToHexString(SHA256.HashData(stream)) };
             if (file.Kind == MediaKind.Video)
             {
-                return file with { NotYet = "Videos coming soon" };
+                return file with { NotYet = VIDEOS_LATER };
             }
 
             bool jpeg = IsOneOf(name, JPEG);
-            string? notYet = jpeg == false ? $"{Path.GetExtension(name)[1..].ToUpperInvariant()} coming soon"
-                : clips.Contains(Path.GetFileNameWithoutExtension(name)) ? CLIP_LOST : null;
+            string? notYet = NotYet(name) ?? (clips.Contains(Path.GetFileNameWithoutExtension(name)) ? CLIP_LOST : null);
             try
             {
                 using MagickImage image = new(path);
@@ -171,7 +182,7 @@ namespace Blaze
                 {
                     NotYet = notYet,
                     Taken = TakenTime(image),
-                    Estimates = notYet == null ? QualityPreset.All.Select(p => PhotoShrinker.Estimate(image, file.Size, p)).ToList() : Array.Empty<long>(),
+                    Estimates = notYet == null && estimate ? QualityPreset.All.Select(p => PhotoShrinker.Estimate(image, file.Size, p)).ToList() : Array.Empty<long>(),
                     Thumbnail = ScreenPicture.Thumbnail(image),
                 };
             }

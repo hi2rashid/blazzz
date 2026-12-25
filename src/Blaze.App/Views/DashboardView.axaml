@@ -13,10 +13,11 @@
             <vm:LedBar Value="0" Margin="0,7,0,0" />
           </StackPanel>
         </vm:HeroPlate>
-        <Grid ColumnDefinitions="*,Auto,Auto">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
           <TextBlock Classes="head" Text="{Binding ListTitle}" VerticalAlignment="Center" />
-          <Button Grid.Column="1" Classes="link" Content="{Binding ShowAllText}" Command="{Binding ToggleShowAllCommand}" IsVisible="{Binding CanShowAll}" Margin="0,0,16,0" />
-          <ListBox Grid.Column="2" Classes="tabs" SelectedIndex="{Binding Filter}">
+          <Button Grid.Column="1" Classes="link" Content="Select all" Command="{Binding SelectAllCommand}" Margin="0,0,14,0" />
+          <Button Grid.Column="2" Classes="link" Content="Select none" Command="{Binding SelectNoneCommand}" Margin="0,0,16,0" />
+          <ListBox Grid.Column="3" Classes="tabs" SelectedIndex="{Binding Filter}">
             <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ListBox.ItemsPanel>
             <ListBoxItem Content="Photos" /><ListBoxItem Content="Videos" /><ListBoxItem Content="Both" />
           </ListBox>
@@ -51,6 +52,7 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+        <Button HorizontalAlignment="Center" Content="{Binding ShowMoreText}" Command="{Binding ShowMoreCommand}" IsVisible="{Binding CanShowMore}" Margin="0,0,0,12" />
       </StackPanel>
     </ScrollViewer>
 
@@ -95,7 +97,7 @@
             </StackPanel>
           </vm:BrushedBorder>
           <Border Background="#3A2E14" BorderBrush="{StaticResource Warn}" BorderThickness="1" CornerRadius="7" Padding="12,9" Margin="0,0,0,4" IsVisible="{Binding LocationRemoved}">
-            <TextBlock TextWrapping="Wrap" FontSize="13" Text="No location in the copies: Google removed it when you chose these photos." />
+            <TextBlock TextWrapping="Wrap" FontSize="13" Text="Google removed the location from these photos, so the copies have none." />
           </Border>
           <Button Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Height="48" Command="{Binding StartShrinkingCommand}" IsEnabled="{Binding CanStart}">
             <StackPanel Orientation="Horizontal" Spacing="9">

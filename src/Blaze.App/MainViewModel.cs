@@ -13,13 +13,15 @@ namespace Blaze.App;
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private const int TOP = 10;
+    private const int MORE = 50;
     private const uint COMPARE_SIZE = 900;
     private readonly AppServices _services;
-    private readonly string _temp;
+    private string? _temp;
     private readonly List<PhotoTile> _photos = new();
     private GoogleAccount _account = GoogleAccount.Unknown;
     private CancellationTokenSource? _signIn;
     private CancellationTokenSource? _scan;
+    private ChosenPhotos? _chosen;
 
     public MainViewModel() : this(AppServices.Default())
     {
@@ -28,7 +30,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     internal MainViewModel(AppServices services)
     {
         _services = services;
-        _temp = services.NewTempFolder();
+        _hasFolder = services.Settings.Folder is string folder && Directory.Exists(folder);
+        _folderText = _hasFolder ? services.Settings.Folder! : services.DefaultFolder;
         Qualities = new QualityOption[]
         {
             new(QualityPreset.Optimal, "Optimal Savings (Recommended)", "up to 12 MP, good quality"),
@@ -38,6 +41,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _quality = Qualities.FirstOrDefault(q => q.Preset.Name == services.Settings.Quality) ?? Qualities[0];
         _quality.IsSelected = true;
         _batchSize = BatchSizes.Contains(services.Settings.BatchSize) ? services.Settings.BatchSize : BatchSizes[0];
+        _guide = Guides[0];
+        _guide.IsSelected = true;
         ShowStep();
         ShowOriginals();
     }
@@ -47,14 +52,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _signIn?.Cancel();
         _scan?.Cancel();
         _stop?.Cancel();
-        try
+        if (_chosen != null)
         {
-            Directory.Delete(_temp, true);
+            Task.Run(_chosen.CloseAsync).Wait(TimeSpan.FromSeconds(2));
         }
-        catch (IOException)
-        {
-            // A photo is still being read; Windows clears its temp folder itself.
-        }
+
+        DeleteWork();
     }
 
     /// <summary>Continues with the account of last time.</summary>
@@ -110,18 +113,77 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ClearError() => Error = "";
 
+    // ---- 01 Welcome: the folder on this computer
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanChoose), nameof(CanConnect))] private bool _hasFolder;
+    [ObservableProperty] private string _folderText;
+
+    private string WorkFolder => _temp ??= _services.NewWorkFolder();
+
+    private void DeleteWork()
+    {
+        try
+        {
+            if (_temp != null)
+            {
+                Directory.Delete(_temp, true);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A photo is still being read; the next start clears it.
+        }
+
+        _temp = null;
+    }
+
+    [RelayCommand]
+    private void AcceptFolder() => UseFolder(FolderText);
+
+    [RelayCommand]
+    private void OpenFolder() => _services.Open(FolderText);
+
+    internal void UseFolder(string folder)
+    {
+        if (IsRunning || IsScanning)
+        {
+            Error = "The folder can't be changed while photos are being worked on.";
+            return;
+        }
+
+        try
+        {
+            _services.UseFolder(folder);
+            // Photos from a .zip were unpacked into the old folder.
+            if (_temp != null)
+            {
+                _photos.Clear();
+                (CanContinue, CanRetry, ScanPercent, ScanTitle, ScanDetail) = (false, false, 0, "No photos yet", "");
+                ShowPhotos();
+                ShowTotals();
+                DeleteWork();
+            }
+
+            (FolderText, HasFolder, Error) = (_services.Settings.Folder!, true, "");
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Error = e is InvalidDataException ? e.Message : $"This folder can't be used: {e.Message}";
+        }
+    }
+
     // ---- 01 Welcome: the account
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanChoose), nameof(CanSignIn))] private bool _isSignedIn;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SignInText), nameof(CanSignIn))] private bool _isSigningIn;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanChoose), nameof(CanConnect))] private bool _isSignedIn;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SignInText))] private bool _isSigningIn;
     [ObservableProperty] private string _email = "Not connected";
     [ObservableProperty] private string _storageText = "";
     [ObservableProperty] private string _storageNote = "";
     [ObservableProperty] private double _storagePercent;
     [ObservableProperty] private bool _hasStorage;
 
-    public bool CanSignIn => IsSignedIn == false && IsSigningIn == false;
-    public bool CanChoose => IsSignedIn && IsScanning == false;
+    public bool CanConnect => HasFolder && IsSignedIn == false;
+    public bool CanChoose => HasFolder && IsSignedIn && IsScanning == false;
     public string SignInText => IsSigningIn ? "Waiting for your browser..." : "Connect Google Photos";
 
     [RelayCommand]
@@ -134,7 +196,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         await ConnectAsync(signIn: true);
-        await ChooseFromGoogleAsync();
+        Returned?.Invoke();
     }
 
     [RelayCommand]
@@ -223,7 +285,32 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     internal event Action? Returned;
 
     internal Task AddPhotosAsync(IReadOnlyList<string> paths) => paths.Count == 0 ? Task.CompletedTask
-        : LoadAsync("Opening your photos...", (progress, token) => Task.Run(() => PhotoSource.Open(paths, _temp, progress, token), token));
+        : LoadAsync("Opening your photos...", (progress, token) => Task.Run(() => PhotoSource.Open(paths, WorkFolder, progress, token), token));
+
+    /// <summary>Puts text on the clipboard; the window sets it.</summary>
+    internal Func<string, Task>? CopyText;
+
+    public GuideOption[] Guides { get; } =
+    {
+        new("As much as possible", $"Up to {PhotosPicker.MAX_PHOTOS:N0} photos at a time, newest first"),
+        new("One album", "Find an album by its name", "Album name, for example: Summer in Italy"),
+        new("A year or a place", "Such as old photos you rarely open", "For example: 2019, or Paris"),
+    };
+
+    [ObservableProperty] private GuideOption _guide;
+    [ObservableProperty] private string _searchText = "";
+    [ObservableProperty] private string _guideSteps = "";
+
+    [RelayCommand]
+    private void ChooseGuide(GuideOption option)
+    {
+        Guide = option;
+        SearchText = "";
+        foreach (GuideOption g in Guides)
+        {
+            g.IsSelected = g == option;
+        }
+    }
 
     /// <summary>Opens Google's page to choose photos, and goes on to the dashboard with them.</summary>
     [RelayCommand]
@@ -234,33 +321,42 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        PickedPhotos? picked = null;
+        string search = Guide.HasSearch ? SearchText.Trim() : "";
+        List<string> steps = new() { "Click every photo you want to shrink.", "Press Done. This window then comes back by itself." };
+        if (search != "" && CopyText != null)
+        {
+            await CopyText(search);
+            steps.Insert(0, $"Click the search box, press Ctrl + V to paste \u201c{search}\u201d, then press Enter.");
+        }
+        else if (Guide.HasSearch)
+        {
+            steps.Insert(0, "Use the search box to find what you want.");
+        }
+
+        GuideSteps = string.Join("\n", steps.Select((step, i) => $"{i + 1}.  {step}"));
+        ChosenPhotos? chosen = null;
         IsChoosing = true;
         bool loaded = await LoadAsync("Waiting for you to choose photos in your browser...", async (progress, token) =>
         {
-            picked = await _services.Picker().PickAsync(Path.Combine(_temp, Guid.NewGuid().ToString("N")), () =>
+            chosen = await _services.Picker().PickAsync(Path.Combine(WorkFolder, Guid.NewGuid().ToString("N")), () =>
             {
-                (IsChoosing, ScanTitle) = (false, "Getting your photos from Google...");
+                (IsChoosing, ScanTitle) = (false, "Reading the sizes of your photos...");
                 Returned?.Invoke();
             }, progress, token);
-            if (picked.Photos.Count == 0)
-            {
-                throw new InvalidDataException(picked.Failed > 0 ? "Google did not deliver your photos. Choose them again."
-                    : picked.Videos > 0 ? $"You chose only videos. {AppName.NAME} can shrink photos for now." : "You didn't choose any photos.");
-            }
-
-            ScanTitle = "Checking your photos...";
-            return await Task.Run(() => PhotoSource.Open(picked.Photos, progress, token), token);
+            return chosen.Files.Count > 0 ? chosen.Files : throw new InvalidDataException("You didn't choose any photos.");
         });
         IsChoosing = false;
+        ChosenPhotos? old = loaded ? _chosen : chosen;
         if (loaded)
         {
+            _chosen = chosen;
+            CanRetry = false; // the photos of the last run can't be downloaded any more
             Step = 2;
-            Error = string.Join(" ", new[]
-            {
-                picked!.Failed > 0 ? $"{Text.Photos(picked.Failed)} didn't arrive from Google. Choose again to add what is missing." : "",
-                picked.Videos > 0 ? $"Videos left out: {picked.Videos}. {AppName.NAME} can shrink photos for now." : "",
-            }.Where(t => t != ""));
+        }
+
+        if (old != null)
+        {
+            await old.CloseAsync();
         }
     }
 
@@ -270,7 +366,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Replaces the photos. False when that failed; the earlier ones then stay.</summary>
     private async Task<bool> LoadAsync(string title, Func<IProgress<ScanProgress>, CancellationToken, Task<IReadOnlyList<PhotoFile>>> load)
     {
-        if (IsScanning || IsRunning)
+        if (IsScanning || IsRunning || HasFolder == false)
         {
             return false;
         }
@@ -288,14 +384,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             IReadOnlyList<PhotoFile> files = await load(progress, cancel.Token);
+            HashSet<string> finished = _services.History.Keys;
             _photos.Clear();
-            _photos.AddRange(files.Select(f => new PhotoTile(f, ShowTotals)));
+            _photos.AddRange(files.Select(f => new PhotoTile(finished.Contains(f.Key) ? f with { NotYet = "Already shrunk: see step 04" } : f, ShowTotals)));
             int ready = _photos.Count(p => p.CanShrink);
             (ScanPercent, ScanTitle) = (100, $"{Text.Photos(ready)} ready");
             ScanDetail = _photos.Count > ready ? $"Can't be shrunk yet: {_photos.Count - ready:N0}" : Text.Bytes(files.Sum(f => f.Size));
             LocationRemoved = files.Any(f => f.LocationRemoved);
             CanContinue = true;
-            ShowAll = false;
+            _shownCount = TOP;
             ShowPhotos();
             ShowTotals();
             return true;
@@ -335,13 +432,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<PhotoTile> Shown { get; } = new();
 
     private QualityOption _quality;
+    private bool _isSelecting;
     [ObservableProperty] private int _batchSize;
     /// <summary>0 = photos, 1 = videos, 2 = both.</summary>
     [ObservableProperty] private int _filter;
-    [ObservableProperty] private bool _showAll;
+    private int _shownCount = TOP;
     [ObservableProperty] private string _listTitle = "";
-    [ObservableProperty] private string _showAllText = "";
-    [ObservableProperty] private bool _canShowAll;
+    [ObservableProperty] private string _showMoreText = "";
+    [ObservableProperty] private bool _canShowMore;
     [ObservableProperty] private string _savingText = "0 MB";
     [ObservableProperty] private string _savingDetail = "";
     [ObservableProperty] private string _photosText = "";
@@ -358,9 +456,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool Is25 => BatchSize == 25;
     public bool Is50 => BatchSize == 50;
 
-    partial void OnFilterChanged(int value) => ShowPhotos();
-
-    partial void OnShowAllChanged(bool value) => ShowPhotos();
+    partial void OnFilterChanged(int value)
+    {
+        _shownCount = TOP;
+        ShowPhotos();
+    }
 
     partial void OnBatchSizeChanged(int value)
     {
@@ -377,7 +477,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void SetBatchSize(string size) => BatchSize = int.Parse(size, System.Globalization.CultureInfo.InvariantCulture);
 
     [RelayCommand]
-    private void ToggleShowAll() => ShowAll = !ShowAll;
+    private void ShowMore()
+    {
+        _shownCount += MORE;
+        ShowPhotos();
+    }
+
+    [RelayCommand]
+    private void SelectAll() => Select(true);
+
+    [RelayCommand]
+    private void SelectNone() => Select(false);
+
+    private void Select(bool selected)
+    {
+        _isSelecting = true;
+        foreach (PhotoTile tile in _photos.Where(p => p.CanShrink))
+        {
+            tile.IsSelected = selected;
+        }
+
+        _isSelecting = false;
+        ShowTotals();
+    }
 
     [RelayCommand]
     private void ChooseQuality(QualityOption option)
@@ -397,21 +519,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         List<PhotoTile> matching = _photos.Where(p => Filter == 2 || (p.File.Kind == MediaKind.Video) == (Filter == 1)).ToList();
         Shown.Clear();
-        foreach (PhotoTile tile in ShowAll ? matching : matching.Take(TOP))
+        foreach (PhotoTile tile in matching.Take(_shownCount))
         {
             Shown.Add(tile);
+            _ = tile.LoadThumbnailAsync();
         }
 
         string what = Filter switch { 0 => "PHOTOS", 1 => "VIDEOS", _ => "FILES" };
-        ListTitle = matching.Count == 0 ? $"NO {what} IN THIS BATCH" : ShowAll || matching.Count <= TOP ? $"YOUR {what}, LARGEST FIRST" : $"TOP {TOP} LARGEST {what}";
-        CanShowAll = matching.Count > TOP;
-        ShowAllText = ShowAll ? $"Show only the {TOP} largest" : $"View all ({matching.Count:N0})...";
+        ListTitle = matching.Count == 0 ? $"NO {what} IN THIS BATCH" : _shownCount > TOP || matching.Count <= TOP ? $"YOUR {what}, LARGEST FIRST" : $"TOP {TOP} LARGEST {what}";
+        CanShowMore = matching.Count > _shownCount;
+        ShowMoreText = $"Show {Math.Min(MORE, matching.Count - _shownCount)} more of {matching.Count:N0}";
     }
 
     private List<PhotoTile> Selected => _photos.Where(p => p.IsSelected && p.CanShrink).ToList();
 
     private void ShowTotals()
     {
+        if (_isSelecting)
+        {
+            return;
+        }
+
         foreach (PhotoTile tile in _photos)
         {
             tile.Show(_quality.Preset);
@@ -429,13 +557,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         PhotosText = $"Photos: {Text.Bytes(before)} → ~{Text.Bytes(after)}";
         PhotosNote = $" ({Text.Bytes(before - after)} potential savings)";
         PhotosPercent = before == 0 ? 0 : 100.0 * (before - after) / before;
-        long videos = _photos.Where(p => p.File.Kind == MediaKind.Video).Sum(p => p.File.Size);
-        VideosText = $"Videos: {Text.Bytes(videos)}";
+        List<PhotoTile> videos = _photos.Where(p => p.File.Kind == MediaKind.Video).ToList();
+        VideosText = $"Videos: {(videos.Any(v => v.File.Size == 0) ? $"{videos.Count:N0} chosen" : Text.Bytes(videos.Sum(v => v.File.Size)))}";
         VideosNote = " (Videos coming soon)";
         CountText = selected.Count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
         Destination = IsSignedIn ? $"New '{AppName.ALBUM}' album in Google Photos" : "Folder on this PC";
-        StartNote = IsSignedIn
-            ? "Safe & verified: Originals are untouched until you review and delete them in Step 04."
+        StartNote = IsSignedIn && _account.Limit - _account.Used is long free && free < after
+            ? $"Google has {Text.Bytes(Math.Max(0, free))} free and the copies need ~{Text.Bytes(after)}. When it is full, {AppName.NAME} stops so you can delete finished originals, then continue."
+            : IsSignedIn ? "Safe & verified: Originals are untouched until you review and delete them in Step 04."
             : "Google Photos isn't connected, so the smaller copies stay on this PC and nothing is uploaded.";
         CanStart = selected.Count > 0 && IsRunning == false;
     }
@@ -459,21 +588,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsComparing = true;
         Error = "";
         QualityPreset preset = _quality.Preset;
-        string copy = Path.Combine(_temp, "compare.jpg");
+        string copy = Path.Combine(WorkFolder, "compare.jpg");
         try
         {
-            ShrinkResult result = await Task.Run(() => PhotoShrinker.Shrink(tile.File.Path, copy, preset));
+            PhotoFile file = tile.File.Fetch == null ? tile.File : await tile.File.Fetch(CancellationToken.None);
+            if (file.NotYet != null)
+            {
+                Error = $"{tile.Name}: {file.NotYet}";
+                return;
+            }
+
+            ShrinkResult result = await Task.Run(() => PhotoShrinker.Shrink(file.Path, copy, preset));
             if (result.Status != ShrinkStatus.Shrunk)
             {
                 Error = $"{tile.Name}: {result.Note}";
                 return;
             }
 
-            (byte[] before, byte[] after) = await Task.Run(() => ScreenPicture.SamePart(tile.File.Path, copy, COMPARE_SIZE));
+            (byte[] before, byte[] after) = await Task.Run(() => ScreenPicture.SamePart(file.Path, copy, COMPARE_SIZE));
+            if (file.Fetch != null)
+            {
+                File.Delete(file.Path);
+            }
+
             Comparison = new ComparisonView(tile.Name, $"Original, {Text.Bytes(result.Before)}",
                 $"{preset.Name}, {Text.Bytes(result.After)} (-{Text.Percent(result.Before, result.After)}), made by {result.Note}", Text.Picture(before)!, Text.Picture(after)!);
         }
-        catch (Exception e) when (e is MagickException or IOException)
+        catch (Exception e) when (e is MagickException or IOException or HttpRequestException or OperationCanceledException or PhotosApiException or ChoiceEndedException or GoogleLoginException)
         {
             Error = $"{tile.Name} can't be compared: {e.Message}";
         }
@@ -547,18 +688,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        IsRunning = true;
         using CancellationTokenSource stop = _stop = new();
+        await RefreshAccountAsync();
         _uploads = IsSignedIn;
         _copies = Path.Combine(_services.CopiesFolder, DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture));
         BatchRunner runner = _runner = new BatchRunner(files, BatchSize, _quality.Preset, _copies, _services.History, _uploads ? _services.Uploader(_account) : null);
-        Dictionary<string, Bitmap?> pictures = _photos.ToDictionary(p => p.File.Hash, p => p.Thumbnail);
-        _tiles = runner.Batches.SelectMany(b => b).ToDictionary(i => i, i => new RunTile(i, pictures.GetValueOrDefault(i.File.Hash)));
+        _tiles = runner.Batches.SelectMany(b => b).ToDictionary(i => i, i => new RunTile(i));
         runner.Changed += item => Dispatcher.UIThread.Post(() => ShowItem(runner, item));
         runner.BatchStarted += index => Dispatcher.UIThread.Post(() => ShowBatch(runner, index));
 
         (IsRunning, IsPaused, HasRun, CanRetry, CanReview, CanOpenCopies, RunTitle) = (true, false, true, false, false, false, "SHRINKING YOUR PHOTOS...");
         SavedLabel = _uploads ? "READY TO RECLAIM" : "SMALLER ON THIS PC";
-        RunFooter = _uploads ? "Safe & verified: Originals on Google Photos are untouched until you delete them in Step 04." : $"Google Photos isn't connected: the copies are saved in {_copies}";
+        RunFooter = _uploads ? $"Working in {_services.Settings.Folder} on this computer. Originals on Google Photos stay untouched until you delete them in Step 04." : $"Google Photos isn't connected: the copies are saved in {_copies}";
         Step = 3;
         ShowBatch(runner, 0);
         ShowRun();
@@ -572,7 +714,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             title = "STOPPED";
         }
-        catch (Exception e) when (e is StorageFullException or GoogleLoginException or PhotosApiException or HttpRequestException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is StorageFullException or ChoiceEndedException or GoogleLoginException or PhotosApiException or HttpRequestException or IOException or UnauthorizedAccessException)
         {
             (title, problem) = ("STOPPED", e is HttpRequestException ? "The connection to Google was lost. Try again when you're online." : e.Message);
         }
@@ -602,9 +744,36 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
+        if (Directory.Exists(_copies) && Directory.EnumerateFileSystemEntries(_copies).Any() == false)
+        {
+            Directory.Delete(_copies);
+        }
+
         ShowRun();
         ShowOriginals();
         ShowTotals();
+    }
+
+    /// <summary>The person may have deleted originals since the last time.</summary>
+    private async Task RefreshAccountAsync()
+    {
+        if (IsSignedIn == false)
+        {
+            return;
+        }
+
+        try
+        {
+            GoogleAccount account = await _services.AccountAsync(await _services.Login!.AccessTokenAsync(CancellationToken.None), CancellationToken.None);
+            if (account != GoogleAccount.Unknown)
+            {
+                ShowAccount(true, account);
+            }
+        }
+        catch (Exception e) when (e is GoogleLoginException or HttpRequestException or OperationCanceledException)
+        {
+            // The run itself finds out and says so.
+        }
     }
 
     private void ShowBatch(BatchRunner runner, int index)
@@ -614,10 +783,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        foreach (RunTile tile in Batch)
+        {
+            tile.Thumbnail = null;
+        }
+
         Batch.Clear();
         foreach (RunItem item in runner.Batches[index])
         {
             Batch.Add(_tiles[item]);
+            _ = _tiles[item].ShowPictureAsync();
         }
 
         BatchTitle = $"CURRENT BATCH: {Text.Photos(Batch.Count).ToUpperInvariant()}" + (runner.Batches.Count > 1 ? $"  (BATCH {index + 1} OF {runner.Batches.Count})" : "");
@@ -676,11 +851,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void ShowOriginals()
     {
-        Dictionary<string, Bitmap?> pictures = _photos.ToDictionary(p => p.File.Hash, p => p.Thumbnail);
         Originals.Clear();
         foreach (FinishedPhoto photo in _services.History.Photos.Where(p => p.OriginalDeleted == false).OrderByDescending(p => p.Before))
         {
-            Originals.Add(new OriginalRow(photo, pictures.GetValueOrDefault(photo.Hash) ?? Text.Picture(_services.LoadThumbnail(photo.Hash)), OnOriginalTicked));
+            Originals.Add(new OriginalRow(photo, () => Text.Picture(_services.LoadThumbnail(photo.Hash)), OnOriginalTicked));
         }
 
         HasOriginals = Originals.Count > 0;
@@ -725,7 +899,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Finished.Clear();
         foreach (FinishedPhoto photo in _services.History.Photos.OrderByDescending(p => p.FinishedUtc))
         {
-            Finished.Add(new OriginalRow(photo, null, _ => { }));
+            Finished.Add(new OriginalRow(photo, () => null, _ => { }));
         }
 
         long before = Finished.Sum(f => f.Photo.Before), after = Finished.Sum(f => f.Photo.After);

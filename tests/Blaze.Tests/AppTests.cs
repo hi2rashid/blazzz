@@ -33,6 +33,8 @@ namespace Blaze.Tests
         public List<(string Name, string Type, byte[] Bytes)> Chosen { get; } = new();
         public volatile bool IsChosen;
         public bool SessionClosed { get; private set; }
+        public volatile bool LinksEnded;
+        public int Downloads;
         public string? MaxPhotos { get; private set; }
         public long Used { get; set; } = 112_400_000_000;
         /// <summary>Answers instead of the library when it returns something.</summary>
@@ -55,6 +57,16 @@ namespace Blaze.Tests
             if (path.StartsWith("/pick/") && Fail(path) == null)
             {
                 (string name, _, byte[] photo) = Chosen[path[6] - '0'];
+                if (LinksEnded)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("") };
+                }
+
+                if (request.Method == HttpMethod.Get && path.EndsWith("=d"))
+                {
+                    Downloads++;
+                }
+
                 bool clip = path.EndsWith("=dv");
                 HttpResponseMessage answer = new(clip && name != "clip.jpg" ? HttpStatusCode.NotFound : HttpStatusCode.OK) { Content = new ByteArrayContent(clip ? new byte[1] : photo) };
                 answer.Content.Headers.ContentType = new(clip ? "video/mp4" : "image/jpeg");
@@ -63,12 +75,13 @@ namespace Blaze.Tests
 
             if (path == "/v1/mediaItems" && Fail(path) == null)
             {
+                LinksEnded = false;
                 // One photo a page.
                 int at = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["pageToken"] is string page ? int.Parse(page) : 0;
                 JObject list = new() { ["mediaItems"] = new JArray(new JObject
                 {
                     ["id"] = "p" + at, ["type"] = Chosen[at].Type,
-                    ["mediaFile"] = new JObject { ["baseUrl"] = $"https://lh3.googleusercontent.com/pick/{at}", ["mimeType"] = "image/jpeg", ["filename"] = Chosen[at].Name },
+                    ["mediaFile"] = new JObject { ["baseUrl"] = $"https://lh3.googleusercontent.com/pick/{at}", ["mimeType"] = "image/jpeg", ["filename"] = Chosen[at].Name, ["mediaFileMetadata"] = Size(Chosen[at].Bytes) },
                 }) };
                 if (at + 1 < Chosen.Count)
                 {
@@ -81,6 +94,17 @@ namespace Blaze.Tests
             byte[] body = request.Content == null ? Array.Empty<byte>() : await request.Content.ReadAsByteArrayAsync(cancellationToken);
             return Fail(path) is HttpStatusCode status ? new HttpResponseMessage(status) { Content = new StringContent("{}") }
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Answer(path, body)) };
+        }
+
+        private static JObject Size(byte[] photo)
+        {
+            if (photo.Length < 100)
+            {
+                return new JObject();
+            }
+
+            MagickImageInfo info = new(photo);
+            return new JObject { ["width"] = info.Width, ["height"] = info.Height };
         }
 
         private string Answer(string path, byte[] body)
@@ -136,8 +160,18 @@ namespace Blaze.Tests
         }
 
         private string Data => Path.Combine(_dir, "data");
-        private string Copies => Path.Combine(_dir, "copies");
-        private AppServices Services() => new(Data, Copies, _library, url => { _opened.Add(url); _browser?.Invoke(url); }, _key);
+        private string Folder => Path.Combine(_dir, "folder");
+        private string Copies => Path.Combine(Folder, "Copies");
+        private AppServices Services(bool withFolder = true)
+        {
+            AppServices services = new(Data, Folder, _library, url => { _opened.Add(url); _browser?.Invoke(url); }, _key);
+            if (withFolder)
+            {
+                services.UseFolder(Folder);
+            }
+
+            return services;
+        }
 
         private static byte[] Photo(int seed, uint width = 900)
         {
@@ -207,7 +241,7 @@ namespace Blaze.Tests
             // 13 photos can be shrunk; the HEIC and the Live Photo wait, and the video is only in its own filter.
             Assert.Equal("13", model.CountText);
             Assert.Equal(10, model.Shown.Count);
-            model.ShowAll = true;
+            model.ShowMoreCommand.Execute(null);
             Assert.Equal(15, model.Shown.Count);
             Assert.Contains("clip", model.Shown.Single(p => p.Name == "live.jpg").Badge);
             Assert.False(model.Shown.Single(p => p.Name == "a.heic").CanShrink);
@@ -367,34 +401,55 @@ namespace Blaze.Tests
         });
 
         [AvaloniaFact]
-        public async Task Signing_in_leads_straight_to_choosing_photos()
+        public async Task Chosen_photos_are_listed_first_and_downloaded_only_when_their_turn_comes()
         {
             _key = new GoogleClient("id", "secret");
-            _library.Chosen.AddRange(new[] { ("a.jpg", "PHOTO", Photo(1)), ("clip.jpg", "PHOTO", Photo(2)), ("noending", "PHOTO", Photo(3)), ("v.mp4", "VIDEO", new byte[5]) });
+            _library.Chosen.AddRange(new[]
+            {
+                ("a.jpg", "PHOTO", Photo(1)), ("clip.jpg", "PHOTO", Photo(2)), ("noending", "PHOTO", Photo(3)), ("v.mp4", "VIDEO", new byte[5]),
+                ("old_blazzz.jpg", "PHOTO", Photo(4)), ("x.HEIC", "PHOTO", new byte[9]),
+            });
             Browse(() => { });
             using MainViewModel model = new(Services());
-            bool returned = false;
-            model.Returned += () => returned = true;
+            string? copied = null;
+            model.CopyText = text => { copied = text; return Task.CompletedTask; };
 
             await model.SignInCommand.ExecuteAsync(null);
+            Assert.True(model.CanChoose); // Blazzz explains first, before Google's page opens
+            model.ChooseGuideCommand.Execute(model.Guides[1]);
+            model.SearchText = " Summer ";
+            await model.ChooseFromGoogleCommand.ExecuteAsync(null);
 
-            Assert.Equal((2, true, true), (model.Step, returned, model.IsSignedIn));
-            Assert.Contains("Videos left out: 1", model.Error);
-            Assert.Equal(new[] { "a.jpg", "clip.jpg", "noending.jpg" }, model.Shown.Select(p => p.Name).Order());
-            Assert.Contains("clip", model.Shown.Single(p => p.Name == "clip.jpg").Badge); // left alone: Google leaves the clip out
-            Assert.Equal("50", _library.MaxPhotos);
-            Assert.True(model.LocationRemoved);
-            Assert.True(_library.SessionClosed);
+            Assert.Equal((2, "", "Summer", "2000"), (model.Step, model.Error, copied, _library.MaxPhotos));
+            Assert.Contains("Summer", model.GuideSteps);
+            Assert.Equal(0, _library.Downloads);
+            Assert.Equal("3", model.CountText); // not the copy made earlier, the HEIC or the video
+            Assert.Equal(_library.Chosen[2].Bytes.Length, model.Shown.Single(p => p.Name == "noending.jpg").File.Size);
+            Assert.Equal(model.Shown.Select(p => p.File.Size).OrderDescending(), model.Shown.Select(p => p.File.Size));
+            model.Filter = 1;
+            Assert.Equal("v.mp4", Assert.Single(model.Shown).Name);
+            model.SelectNoneCommand.Execute(null);
+            Assert.False(model.CanStart);
+            model.SelectAllCommand.Execute(null);
+            Assert.False(_library.SessionClosed);
 
+            _library.LinksEnded = true; // after an hour; they can be renewed
             await model.StartShrinkingCommand.ExecuteAsync(null);
-            Assert.Equal(2, model.Originals.Count);
+            Assert.Equal("", model.Error);
+            Assert.Equal(2, model.Batch.Count(t => t.Badge == "CONFIRMED"));
+            Assert.Equal("LEFT ALONE", model.Batch.Single(t => t.Name == "clip.jpg").Badge); // Google leaves the clip out
             Assert.True(model.OriginalsHaveLocation);
+            Assert.Empty(Directory.GetFiles(Folder, "*", SearchOption.AllDirectories)); // nothing is left on this PC
+
+            // Choosing the same photos again doesn't do them twice.
+            await model.ChooseFromGoogleCommand.ExecuteAsync(null);
+            Assert.Equal("1", model.CountText);
             using MainViewModel again = new(Services());
             Assert.All(again.Originals, o => Assert.True(o.LocationRemoved)); // the warning survives a restart
         }
 
         [AvaloniaFact]
-        public async Task Choosing_can_be_cancelled_and_photos_that_do_not_arrive_are_reported()
+        public async Task Choosing_can_be_cancelled_and_photos_that_do_not_arrive_can_be_tried_again()
         {
             SignInBefore();
             Browse();
@@ -406,13 +461,65 @@ namespace Blaze.Tests
             model.CancelChoosingCommand.Execute(null);
             await choosing;
             Assert.Equal((false, 1, "", true), (model.IsChoosing, model.Step, model.Error, model.CanChoose));
+            Assert.True(_library.SessionClosed);
 
             _library.Chosen.AddRange(new[] { ("a.jpg", "PHOTO", Photo(1)), ("b.jpg", "PHOTO", Photo(2)) });
             _library.Fail = path => path == "/pick/1=d" ? HttpStatusCode.NotFound : null;
             Browse(() => { });
             await model.ChooseFromGoogleCommand.ExecuteAsync(null);
-            Assert.Equal("a.jpg", Assert.Single(model.Shown).Name);
-            Assert.Contains("1 photo didn't arrive", model.Error);
+            Assert.Equal("Size unknown", model.Shown[1].Badge);
+            await model.StartShrinkingCommand.ExecuteAsync(null);
+            Assert.Equal("FAILED", model.Batch.Single(t => t.Name == "b.jpg").Badge);
+            _library.Fail = _ => null;
+            await model.RetryCommand.ExecuteAsync(null);
+            Assert.Equal("CONFIRMED", Assert.Single(model.Batch).Badge);
+        }
+
+        [AvaloniaFact]
+        public async Task A_run_stops_when_google_closed_the_choice_or_allows_no_more()
+        {
+            SignInBefore();
+            Browse(() => { });
+            for (int i = 0; i < 5; i++)
+            {
+                _library.Chosen.Add(($"{i}.jpg", "PHOTO", Photo(i)));
+            }
+
+            using MainViewModel model = new(Services());
+            await model.StartAsync();
+            await model.ChooseFromGoogleCommand.ExecuteAsync(null);
+            _library.LinksEnded = true;
+            _library.Fail = path => path == "/v1/mediaItems" ? HttpStatusCode.NotFound : null;
+            await model.StartShrinkingCommand.ExecuteAsync(null);
+            Assert.Contains("Choose them again", model.Error);
+            Assert.Empty(model.Originals);
+            Assert.All(model.Batch, t => Assert.Equal("STOPPED", t.Badge));
+        }
+
+        [AvaloniaFact]
+        public async Task The_first_step_is_a_folder_on_this_computer()
+        {
+            string cloud = Path.Combine(_dir, "OneDrive"), other = Path.Combine(_dir, "mine");
+            using MainViewModel model = new(Services(withFolder: false));
+            Assert.Equal((false, false, Folder), (model.HasFolder, model.CanConnect, model.FolderText));
+            await model.AddPhotosAsync(new[] { Zip(1) });
+            Assert.False(model.CanContinue);
+
+            Environment.SetEnvironmentVariable("OneDrive", cloud);
+            model.UseFolder(Path.Combine(cloud, "x"));
+            Environment.SetEnvironmentVariable("OneDrive", null);
+            Assert.Contains("OneDrive", model.Error);
+            Assert.False(model.HasFolder);
+
+            model.UseFolder(other);
+            Assert.Equal((true, true, "", other), (model.HasFolder, model.CanConnect, model.Error, model.FolderText));
+            await model.AddPhotosAsync(new[] { Path.Combine(_dir, "Photos-001.zip") });
+            Assert.True(model.CanContinue);
+            Assert.NotEmpty(Directory.GetFiles(other, "*.jpg", SearchOption.AllDirectories));
+            model.Dispose();
+            Assert.Empty(Directory.GetFiles(other, "*", SearchOption.AllDirectories));
+            using MainViewModel again = new(Services(withFolder: false));
+            Assert.Equal((true, other), (again.HasFolder, again.FolderText));
         }
 
         [AvaloniaFact]

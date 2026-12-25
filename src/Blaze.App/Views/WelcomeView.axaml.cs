@@ -10,6 +10,18 @@ public partial class WelcomeView : UserControl
     {
         InitializeComponent();
         Browse.Click += async (_, _) => await AddAsync(await Pick.FilesAsync(this, "Choose a .zip file or photos", true, "Photos", "*.zip", "*.jpg", "*.jpeg", "*.heic", "*.png", "*.mp4", "*.mov"));
+        foreach (Button button in new[] { OtherFolder, ChangeFolder })
+        {
+            button.Click += async (_, _) =>
+            {
+                IReadOnlyList<IStorageFolder> folders = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Choose a folder on this computer" });
+                if (folders.FirstOrDefault()?.TryGetLocalPath() is string path)
+                {
+                    ((MainViewModel)DataContext!).UseFolder(path);
+                }
+            };
+        }
+
         Drop.AddHandler(DragDrop.DragOverEvent, (_, e) =>
         {
             bool files = e.DataTransfer.Contains(DataFormat.File);

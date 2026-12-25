@@ -54,6 +54,7 @@
                       <Panel.Styles><Style Selector="PathIcon"><Setter Property="Width" Value="13" /><Setter Property="Height" Value="13" /><Setter Property="Foreground" Value="{StaticResource AccentText}" /></Style></Panel.Styles>
                       <PathIcon Data="{StaticResource Icon.check}" IsVisible="{Binding IsDone}" />
                       <PathIcon Data="{StaticResource Icon.cloud-upload}" IsVisible="{Binding IsUploading}" />
+                      <PathIcon Data="{StaticResource Icon.folder-download}" IsVisible="{Binding IsDownloading}" />
                       <PathIcon Data="{StaticResource Icon.cog}" IsVisible="{Binding IsCompressing}" />
                       <PathIcon Data="{StaticResource Icon.timer-sand}" IsVisible="{Binding IsWaiting}" Foreground="{StaticResource Muted}" />
                       <PathIcon Data="{StaticResource Icon.alert}" IsVisible="{Binding IsProblem}" Foreground="{StaticResource Warn}" />

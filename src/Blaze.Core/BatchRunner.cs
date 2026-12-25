@@ -7,6 +7,7 @@ namespace Blaze
     internal enum PhotoState
     {
         Waiting,
+        Downloading,
         Compressing,
         Uploading,
         /// <summary>Google Photos has the copy, with the right size.</summary>
@@ -23,7 +24,8 @@ namespace Blaze
     {
         public RunItem(PhotoFile file) => File = file;
 
-        public PhotoFile File { get; }
+        /// <summary>Changes once the photo is downloaded.</summary>
+        public PhotoFile File { get; internal set; }
         public PhotoState State { get; internal set; }
         /// <summary>0 to 100 within the current state.</summary>
         public double Progress { get; internal set; }
@@ -31,7 +33,7 @@ namespace Blaze
         /// <summary>Why it was left alone or failed.</summary>
         public string? Note { get; internal set; }
 
-        public bool IsFinished => State is not (PhotoState.Waiting or PhotoState.Compressing or PhotoState.Uploading);
+        public bool IsFinished => State is not (PhotoState.Waiting or PhotoState.Downloading or PhotoState.Compressing or PhotoState.Uploading);
     }
 
     /// <summary>Puts a finished copy into the person's library, and returns only once it is really there.</summary>
@@ -51,7 +53,7 @@ namespace Blaze
     }
 
     /// <summary>
-    /// Shrinks and uploads photos batch by batch. The next photo is compressed while one uploads, but uploads go one at
+    /// Downloads, shrinks and uploads photos batch by batch, with only a few on this PC at any time. The next photo is compressed while one uploads, but uploads go one at
     /// a time, as Google asks. Originals are only read.
     /// </summary>
     internal sealed class BatchRunner
@@ -60,7 +62,9 @@ namespace Blaze
         private readonly string _folder;
         private readonly History _history;
         private readonly IUploader? _uploader;
+        private const int MAX_OFFLINE = 3;
         private volatile TaskCompletionSource? _pause;
+        private int _offline;
 
         /// <param name="folder">Where the copies are made; they stay there when there is no uploader.</param>
         /// <param name="uploader">Null = only make the copies.</param>
@@ -139,9 +143,15 @@ namespace Blaze
                 foreach (RunItem item in batch)
                 {
                     await WhilePausedAsync(cancellationToken);
+                    if (item.File.Fetch != null && await DownloadAsync(item, cancellationToken) == false)
+                    {
+                        continue;
+                    }
+
                     if (_uploader != null && _history.Find(item.File.Hash) is FinishedPhoto earlier)
                     {
                         item.After = earlier.After;
+                        DeleteDownload(item);
                         Set(item, PhotoState.LeftAlone, "Already done earlier: see step 04");
                         continue;
                     }
@@ -149,6 +159,7 @@ namespace Blaze
                     Set(item, PhotoState.Compressing);
                     string copy = Path.Combine(_folder, CopyName(item.File));
                     ShrinkResult result = await Task.Run(() => PhotoShrinker.Shrink(item.File.Path, copy, _preset, new Step(this, item)), CancellationToken.None);
+                    DeleteDownload(item);
                     if (result.Status != ShrinkStatus.Shrunk)
                     {
                         Set(item, result.Status == ShrinkStatus.LeftAlone ? PhotoState.LeftAlone : PhotoState.Failed, result.Note);
@@ -172,6 +183,59 @@ namespace Blaze
             }
         }
 
+        /// <summary>False when there is nothing to compress.</summary>
+        private async Task<bool> DownloadAsync(RunItem item, CancellationToken cancellationToken)
+        {
+            Set(item, PhotoState.Downloading);
+            try
+            {
+                item.File = await item.File.Fetch!(cancellationToken);
+                _offline = 0;
+            }
+            catch (HttpRequestException)
+            {
+                Set(item, PhotoState.Failed, "No connection to Google");
+                StopWhenOffline();
+                return false;
+            }
+            catch (TaskCanceledException) when (cancellationToken.IsCancellationRequested == false)
+            {
+                Set(item, PhotoState.Failed, "Google took too long to answer");
+                return false;
+            }
+            catch (PhotosApiException e) when (e.IsBusy == false)
+            {
+                Set(item, PhotoState.Failed, e.Message);
+                return false;
+            }
+
+            if (item.File.NotYet is string reason)
+            {
+                DeleteDownload(item);
+                Set(item, PhotoState.LeftAlone, reason);
+                return false;
+            }
+
+            return true;
+        }
+
+        private static void DeleteDownload(RunItem item)
+        {
+            if (item.File.Fetch != null)
+            {
+                File.Delete(item.File.Path);
+            }
+        }
+
+        /// <summary>Without internet, thousands of photos would all fail one by one.</summary>
+        private void StopWhenOffline()
+        {
+            if (Interlocked.Increment(ref _offline) >= MAX_OFFLINE)
+            {
+                throw new HttpRequestException("No connection to Google");
+            }
+        }
+
         private async Task UploadAsync(ChannelReader<(RunItem Item, string Copy)> ready, CancellationToken cancellationToken)
         {
             await foreach ((RunItem item, string copy) in ready.ReadAllAsync(cancellationToken))
@@ -186,19 +250,21 @@ namespace Blaze
                 {
                     MagickImageInfo size = new(copy);
                     UploadedPhoto uploaded = await _uploader.UploadAsync(copy, CloudName(item.File.Name), size.Width, size.Height, new Step(this, item), cancellationToken);
-                    _history.Add(new FinishedPhoto(item.File.Name, item.File.Hash, item.File.Size, item.After!.Value, item.File.Taken, DateTime.UtcNow, uploaded.Link) { LocationRemoved = item.File.LocationRemoved });
+                    _history.Add(new FinishedPhoto(item.File.Name, item.File.Hash, item.File.Size, item.After!.Value, item.File.Taken, DateTime.UtcNow, uploaded.Link) { LocationRemoved = item.File.LocationRemoved, Source = item.File.Source });
+                    _offline = 0;
                     Set(item, PhotoState.Confirmed);
                     File.Delete(copy);
                 }
                 catch (HttpRequestException)
                 {
                     Set(item, PhotoState.Failed, "No connection to Google");
+                    StopWhenOffline();
                 }
                 catch (TaskCanceledException) when (cancellationToken.IsCancellationRequested == false)
                 {
                     Set(item, PhotoState.Failed, "Google took too long to answer");
                 }
-                catch (Exception e) when (e is PhotosApiException or IOException or MagickException)
+                catch (Exception e) when (e is PhotosApiException { IsBusy: false } or IOException or MagickException)
                 {
                     Set(item, PhotoState.Failed, e.Message);
                 }

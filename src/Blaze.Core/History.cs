@@ -8,6 +8,8 @@ namespace Blaze
     {
         /// <summary>The copy has no location, because Google removed it from the photo before Blaze got it.</summary>
         public bool LocationRemoved { get; init; }
+        /// <summary><see cref="PhotoFile.Source"/></summary>
+        public string? Source { get; init; }
         /// <summary>Ticked by the person: Blaze can't see or delete originals itself.</summary>
         public bool OriginalDeleted { get; set; }
     }
@@ -37,6 +39,9 @@ namespace Blaze
         }
 
         public FinishedPhoto? Find(string hash) => Photos.FirstOrDefault(p => p.Hash == hash);
+
+        /// <summary>The <see cref="PhotoFile.Key"/> of every finished photo.</summary>
+        public HashSet<string> Keys => Photos.SelectMany(p => new[] { p.Hash, p.Source }).OfType<string>().ToHashSet();
 
         public void Add(FinishedPhoto photo)
         {

@@ -34,6 +34,14 @@ namespace Blaze
         /// <summary>A copy must be at least this much smaller to be worth replacing the original.</summary>
         public const double MIN_SAVING = 0.10;
 
+        /// <summary>From the size and the pixels alone, with what usual photos take at each quality.</summary>
+        public static long RoughEstimate(long size, double pixels, QualityPreset preset)
+        {
+            double bytesPerPixel = preset.JpegQuality switch { >= 85 => 0.31, >= 80 => 0.25, _ => 0.18 };
+            double after = Math.Min(pixels, preset.Megapixels * 1e6) * bytesPerPixel;
+            return pixels <= 0 || after > size * (1 - MIN_SAVING) ? size : (long)after;
+        }
+
         public static ShrinkResult Shrink(string inputPath, string outputPath, QualityPreset preset, IProgress<double>? progress = null)
         {
             long before = new FileInfo(inputPath).Length;

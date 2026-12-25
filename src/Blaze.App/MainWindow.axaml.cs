@@ -33,6 +33,7 @@ public partial class MainWindow : Window
             if (DataContext is MainViewModel model)
             {
                 model.Returned += Activate;
+                model.CopyText = text => Clipboard?.SetTextAsync(text) ?? Task.CompletedTask;
             }
         };
         KeyDown += (_, e) =>

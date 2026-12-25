@@ -7,6 +7,8 @@ namespace Blaze.App;
 
 internal sealed class AppSettings
 {
+    /// <summary>Where all the work on photos happens; null until the person has chosen it.</summary>
+    public string? Folder { get; set; }
     public int BatchSize { get; set; } = 10;
     public string Quality { get; set; } = QualityPreset.Optimal.Name;
 }
@@ -17,10 +19,10 @@ internal sealed class AppServices
     private readonly string _data;
     private readonly HttpClient _http;
 
-    public AppServices(string dataFolder, string copiesFolder, HttpMessageHandler? network = null, Action<string>? openUrl = null, GoogleClient? key = null)
+    public AppServices(string dataFolder, string defaultFolder, HttpMessageHandler? network = null, Action<string>? openUrl = null, GoogleClient? key = null)
     {
         _data = Directory.CreateDirectory(dataFolder).FullName;
-        CopiesFolder = copiesFolder;
+        DefaultFolder = defaultFolder;
         _http = new HttpClient(network ?? new HttpClientHandler()) { Timeout = TimeSpan.FromMinutes(10) };
         Open = openUrl ?? (target => Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose());
         History = new History(Path.Combine(_data, "history.json"));
@@ -33,10 +35,11 @@ internal sealed class AppServices
 
     public static AppServices Default() => new(
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName.NAME),
-        // Not in Pictures: OneDrive often backs that folder up, which would upload every copy.
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), AppName.NAME + " copies"));
+        // Not in Pictures or Documents: OneDrive often backs those up, which would put every photo online again.
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), AppName.NAME));
 
-    public string CopiesFolder { get; }
+    public string DefaultFolder { get; }
+    public string CopiesFolder => Path.Combine(Settings.Folder!, "Copies");
     public Action<string> Open { get; }
     public History History { get; }
     public AppSettings Settings { get; }
@@ -46,7 +49,43 @@ internal sealed class AppServices
     private string SettingsPath => Path.Combine(_data, "settings.json");
     private string ThumbnailPath(string hash) => Path.Combine(_data, "thumbnails", hash + ".jpg");
 
-    public string NewTempFolder() => Directory.CreateTempSubdirectory("blaze-").FullName;
+    /// <summary>For the photos that are being worked on. Also clears what a crash left behind.</summary>
+    public string NewWorkFolder()
+    {
+        DirectoryInfo work = Directory.CreateDirectory(Path.Combine(Settings.Folder!, "Work"));
+        foreach (DirectoryInfo old in work.GetDirectories("run-*").Where(d => d.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-2)))
+        {
+            try
+            {
+                old.Delete(true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return work.CreateSubdirectory("run-" + Guid.NewGuid().ToString("N")).FullName;
+    }
+
+    /// <summary>Throws when photos can't or shouldn't be kept in this folder.</summary>
+    public void UseFolder(string folder)
+    {
+        folder = Path.GetFullPath(folder);
+        foreach (string? cloud in new[] { "OneDrive", "OneDriveConsumer", "OneDriveCommercial" }.Select(Environment.GetEnvironmentVariable))
+        {
+            if (string.IsNullOrEmpty(cloud) == false && (folder + Path.DirectorySeparatorChar).StartsWith(cloud.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("This folder is inside OneDrive, which would put your photos online. Choose another one.");
+            }
+        }
+
+        Directory.CreateDirectory(folder);
+        string test = Path.Combine(folder, Guid.NewGuid().ToString("N"));
+        File.WriteAllText(test, "");
+        File.Delete(test);
+        Settings.Folder = folder;
+        SaveSettings();
+    }
 
     public void SaveSettings() => DurableFile.WriteAllText(SettingsPath, JsonConvert.SerializeObject(Settings, Formatting.Indented));
 
