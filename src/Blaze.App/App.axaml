@@ -1,48 +1,95 @@
 <Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Blaze.App.App" RequestedThemeVariant="Dark">
-  <!-- Colours of the Blaze style guide. The full look comes with milestone 3. -->
   <Application.Resources>
-    <SolidColorBrush x:Key="Canvas">#14171C</SolidColorBrush>
-    <SolidColorBrush x:Key="Panel">#1E222A</SolidColorBrush>
-    <SolidColorBrush x:Key="Well">#0F1216</SolidColorBrush>
-    <SolidColorBrush x:Key="Trim">#2E3440</SolidColorBrush>
-    <SolidColorBrush x:Key="Accent">#FF6A00</SolidColorBrush>
-    <SolidColorBrush x:Key="Ink">#F1F5F9</SolidColorBrush>
-    <SolidColorBrush x:Key="Muted">#94A3B8</SolidColorBrush>
-    <SolidColorBrush x:Key="Good">#10B981</SolidColorBrush>
-    <SolidColorBrush x:Key="Warn">#F59E0B</SolidColorBrush>
-    <Color x:Key="SystemAccentColor">#FF6A00</Color>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries><ResourceInclude Source="avares://Blaze/Icons.axaml" /></ResourceDictionary.MergedDictionaries>
+      <Color x:Key="SystemAccentColor">#FF6A00</Color>
+      <LinearGradientBrush x:Key="Canvas" StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Color="#1C2129" Offset="0" /><GradientStop Color="#161A22" Offset="1" /></LinearGradientBrush>
+      <LinearGradientBrush x:Key="Header" StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Color="#323A44" Offset="0" /><GradientStop Color="#262D36" Offset="1" /></LinearGradientBrush>
+      <LinearGradientBrush x:Key="Silver" StartPoint="0%,0%" EndPoint="100%,0%">
+        <GradientStop Color="#9298A0" Offset="0" /><GradientStop Color="#C3C7CC" Offset="0.3" /><GradientStop Color="#A2A8AF" Offset="0.55" /><GradientStop Color="#CDD0D4" Offset="0.8" /><GradientStop Color="#A5ABB2" Offset="1" />
+      </LinearGradientBrush>
+      <LinearGradientBrush x:Key="Card" StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Color="#2D343E" Offset="0" /><GradientStop Color="#252B34" Offset="1" /></LinearGradientBrush>
+      <LinearGradientBrush x:Key="Orange" StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Color="#FF6B00" Offset="0" /><GradientStop Color="#E64A00" Offset="1" /></LinearGradientBrush>
+      <LinearGradientBrush x:Key="OrangeText" StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Color="#FF9340" Offset="0.1" /><GradientStop Color="#FF5500" Offset="0.9" /></LinearGradientBrush>
+      <LinearGradientBrush x:Key="Gunmetal" StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Color="#2A303C" Offset="0" /><GradientStop Color="#1F242D" Offset="1" /></LinearGradientBrush>
+      <SolidColorBrush x:Key="Well">#0F1216</SolidColorBrush>
+      <SolidColorBrush x:Key="Trim">#46505E</SolidColorBrush>
+      <SolidColorBrush x:Key="Accent">#FF6A00</SolidColorBrush>
+      <SolidColorBrush x:Key="AccentText">#FF8A3D</SolidColorBrush>
+      <SolidColorBrush x:Key="AccentTint">#26FF6A00</SolidColorBrush>
+      <SolidColorBrush x:Key="Ink">#F1F5F9</SolidColorBrush>
+      <SolidColorBrush x:Key="Muted">#A3AFBF</SolidColorBrush>
+      <SolidColorBrush x:Key="Good">#10B981</SolidColorBrush>
+      <SolidColorBrush x:Key="Warn">#F59E0B</SolidColorBrush>
+    </ResourceDictionary>
   </Application.Resources>
   <Application.Styles>
     <FluentTheme />
+    <Style Selector="Window"><Setter Property="FontFamily" Value="fonts:Inter#Inter, Segoe UI Variable, Segoe UI" /><Setter Property="FontSize" Value="14" /></Style>
     <Style Selector="TextBlock"><Setter Property="Foreground" Value="{StaticResource Ink}" /></Style>
-    <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="{StaticResource Muted}" /><Setter Property="FontSize" Value="12.5" /></Style>
+    <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="{StaticResource Muted}" /></Style>
+    <Style Selector="TextBlock.accent"><Setter Property="Foreground" Value="{StaticResource AccentText}" /></Style>
     <Style Selector="TextBlock.head">
-      <Setter Property="Foreground" Value="#CBD5E1" /><Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="FontSize" Value="13" /><Setter Property="LetterSpacing" Value="0.8" />
+      <Setter Property="Foreground" Value="#DCE3EC" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="FontSize" Value="15.5" /><Setter Property="LetterSpacing" Value="0.5" />
     </Style>
+    <Style Selector="TextBlock.title"><Setter Property="FontSize" Value="28" /><Setter Property="FontWeight" Value="Bold" /></Style>
     <Style Selector="TextBlock.metric">
-      <Setter Property="Foreground" Value="{StaticResource Accent}" /><Setter Property="FontWeight" Value="Bold" />
-      <Setter Property="FontSize" Value="26" /><Setter Property="FontFeatures" Value="+tnum" />
+      <Setter Property="Foreground" Value="{StaticResource OrangeText}" /><Setter Property="FontWeight" Value="Bold" /><Setter Property="FontFeatures" Value="+tnum" /><Setter Property="LetterSpacing" Value="-1" />
+      <Setter Property="Effect"><DropShadowEffect BlurRadius="14" OffsetX="0" OffsetY="2" Color="#FF5500" Opacity="0.45" /></Setter>
     </Style>
-    <Style Selector="Border.panel">
-      <Setter Property="Background" Value="{StaticResource Panel}" /><Setter Property="BorderBrush" Value="{StaticResource Trim}" />
-      <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="8" /><Setter Property="Padding" Value="14" />
+    <Style Selector="PathIcon"><Setter Property="Width" Value="16" /><Setter Property="Height" Value="16" /><Setter Property="Foreground" Value="{StaticResource Ink}" /></Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{StaticResource Card}" /><Setter Property="BorderBrush" Value="{StaticResource Trim}" /><Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="9" /><Setter Property="BoxShadow" Value="0 3 8 0 #60000000" />
     </Style>
+    <Style Selector="Border.pill">
+      <Setter Property="CornerRadius" Value="11" /><Setter Property="Padding" Value="8,3" /><Setter Property="BorderThickness" Value="1" /><Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="BorderBrush" Value="#5A6473" /><Setter Property="Background" Value="#1A1F26" />
+    </Style>
+    <Style Selector="Border.pill.on"><Setter Property="BorderBrush" Value="#C2561A" /><Setter Property="Background" Value="#3D2A20" /></Style>
+    <Style Selector="Border.pill.problem"><Setter Property="BorderBrush" Value="{StaticResource Warn}" /><Setter Property="Background" Value="#3A2E14" /></Style>
+
     <Style Selector="Button">
-      <Setter Property="Background" Value="#262B35" /><Setter Property="Foreground" Value="#E2E8F0" />
-      <Setter Property="BorderBrush" Value="#3D4554" /><Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="6" /><Setter Property="Padding" Value="14,8" />
+      <Setter Property="Background" Value="{StaticResource Gunmetal}" /><Setter Property="Foreground" Value="#E2E8F0" /><Setter Property="BorderBrush" Value="#4C5666" />
+      <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="7" /><Setter Property="Padding" Value="14,8" /><Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="Cursor" Value="Hand" />
     </Style>
+    <Style Selector="Button:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#343C49" /><Setter Property="BorderBrush" Value="#C2561A" /><Setter Property="Foreground" Value="#FFFFFF" /></Style>
+    <Style Selector="Button:pressed"><Setter Property="RenderTransform" Value="translateY(1px)" /></Style>
+    <Style Selector="Button:disabled"><Setter Property="Opacity" Value="0.45" /></Style>
+    <Style Selector="Button.hot"><Setter Property="BorderBrush" Value="{StaticResource Accent}" /><Setter Property="BorderThickness" Value="1.5" /></Style>
     <Style Selector="Button.primary">
-      <Setter Property="Foreground" Value="White" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="BorderBrush" Value="#FF8A3D" />
-      <Setter Property="Background">
-        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Color="#FF6B00" Offset="0" /><GradientStop Color="#E64A00" Offset="1" /></LinearGradientBrush>
-      </Setter>
+      <Setter Property="Background" Value="{StaticResource Orange}" /><Setter Property="Foreground" Value="White" /><Setter Property="FontWeight" Value="Bold" /><Setter Property="BorderBrush" Value="#FF9A5C" />
+      <Setter Property="Effect"><DropShadowEffect BlurRadius="14" OffsetX="0" OffsetY="3" Color="#FF5500" Opacity="0.35" /></Setter>
     </Style>
-    <Style Selector="ProgressBar">
-      <Setter Property="Foreground" Value="{StaticResource Accent}" /><Setter Property="Background" Value="#0D1014" />
-      <Setter Property="Height" Value="8" /><Setter Property="MinHeight" Value="8" /><Setter Property="CornerRadius" Value="4" />
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#FF7A1A" /><Setter Property="BorderBrush" Value="#FFC39C" /></Style>
+    <Style Selector="Button.primary:disabled /template/ ContentPresenter"><Setter Property="Background" Value="#7A4426" /><Setter Property="BorderBrush" Value="#8A5A3C" /><Setter Property="Foreground" Value="#E8D6CB" /></Style>
+    <Style Selector="Button.metal">
+      <Setter Property="Background" Value="{StaticResource Silver}" /><Setter Property="Foreground" Value="#1E242C" /><Setter Property="FontWeight" Value="Bold" /><Setter Property="BorderBrush" Value="{StaticResource Accent}" />
+      <Setter Property="BorderThickness" Value="1.5" /><Setter Property="Padding" Value="18,9" />
     </Style>
+    <Style Selector="Button.metal:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#E3E6EA" /><Setter Property="BorderBrush" Value="#FF7A1A" /><Setter Property="Foreground" Value="#11151B" /></Style>
+    <Style Selector="Button.metal PathIcon"><Setter Property="Foreground" Value="#1E242C" /></Style>
+    <Style Selector="Button.metal TextBlock"><Setter Property="Foreground" Value="#1E242C" /></Style>
+    <Style Selector="Button.link">
+      <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="0" /><Setter Property="Foreground" Value="{StaticResource AccentText}" /><Setter Property="FontWeight" Value="Normal" />
+    </Style>
+    <Style Selector="Button.link:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="Transparent" /><Setter Property="Foreground" Value="#FFB07A" /></Style>
+    <Style Selector="Button.plain"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="0" /><Setter Property="CornerRadius" Value="6" /></Style>
+    <Style Selector="Button.plain:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#18FFFFFF" /></Style>
+    <Style Selector="Button.caption"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="CornerRadius" Value="0" /><Setter Property="Width" Value="46" /><Setter Property="VerticalAlignment" Value="Stretch" /><Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="Cursor" Value="Arrow" /></Style>
+    <Style Selector="Button.caption:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#30000000" /></Style>
+    <Style Selector="Button.caption.close:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#E81123" /></Style>
+    <Style Selector="Button.size"><Setter Property="Width" Value="40" /><Setter Property="Height" Value="34" /><Setter Property="Padding" Value="0" /><Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="BorderBrush" Value="#C2561A" /></Style>
+    <Style Selector="Button.size.on"><Setter Property="Background" Value="#5A3520" /><Setter Property="BorderBrush" Value="{StaticResource Accent}" /></Style>
+    <Style Selector="Button.option"><Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Background" Value="{StaticResource Card}" /><Setter Property="CornerRadius" Value="9" /><Setter Property="Padding" Value="13,10" /></Style>
+    <Style Selector="Button.option.on">
+      <Setter Property="Background" Value="#46301F" /><Setter Property="BorderBrush" Value="{StaticResource Accent}" /><Setter Property="BorderThickness" Value="1.5" />
+      <Setter Property="Effect"><DropShadowEffect BlurRadius="12" OffsetX="0" OffsetY="0" Color="#FF5500" Opacity="0.4" /></Setter>
+    </Style>
+    <Style Selector="ListBox.tabs"><Setter Property="Background" Value="{StaticResource Well}" /><Setter Property="CornerRadius" Value="6" /><Setter Property="Padding" Value="2" /></Style>
+    <Style Selector="ListBox.tabs ListBoxItem"><Setter Property="Padding" Value="11,4" /><Setter Property="FontSize" Value="13" /><Setter Property="CornerRadius" Value="5" /><Setter Property="Foreground" Value="{StaticResource Muted}" /></Style>
+    <Style Selector="ListBox.tabs ListBoxItem:selected /template/ ContentPresenter"><Setter Property="Background" Value="#5A3520" /><Setter Property="Foreground" Value="#FFB07A" /></Style>
   </Application.Styles>
 </Application>

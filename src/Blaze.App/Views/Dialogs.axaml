@@ -1,0 +1,81 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:Blaze.App" x:Class="Blaze.App.Views.Dialogs" x:DataType="vm:MainViewModel">
+  <Panel>
+    <Border Background="#D0101419" IsVisible="{Binding IsComparing}">
+      <TextBlock Text="Shrinking this photo to compare..." FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+    </Border>
+
+    <Border Background="{StaticResource Canvas}" Padding="26" IsVisible="{Binding Comparison, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <DockPanel DataContext="{Binding Comparison}" x:DataType="vm:ComparisonView">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,14">
+          <StackPanel Spacing="4">
+            <TextBlock Classes="title" FontSize="22" Text="{Binding Title}" />
+            <TextBlock Classes="muted" Text="The middle of the photo at full size, the same part on both sides" />
+          </StackPanel>
+          <Button Grid.Column="1" Content="Close" VerticalAlignment="Top" Command="{Binding $parent[UserControl].((vm:MainViewModel)DataContext).CloseComparisonCommand}" />
+        </Grid>
+        <Grid ColumnDefinitions="*,16,*">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="{Binding BeforeText}" FontWeight="SemiBold" Margin="0,0,0,8" />
+            <Image Source="{Binding Before}" Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Top" HorizontalAlignment="Left" />
+          </DockPanel>
+          <DockPanel Grid.Column="2">
+            <TextBlock DockPanel.Dock="Top" Classes="accent" Text="{Binding AfterText}" FontWeight="SemiBold" Margin="0,0,0,8" />
+            <Image Source="{Binding After}" Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Top" HorizontalAlignment="Left" />
+          </DockPanel>
+        </Grid>
+      </DockPanel>
+    </Border>
+
+    <Border Background="#D0101419" IsVisible="{Binding IsSettingsOpen}">
+      <Border Classes="card" Width="620" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="26">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="head" Text="SETTINGS" FontSize="17" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="Close" Command="{Binding CloseSettingsCommand}" />
+          </Grid>
+          <TextBlock Text="Google login key" FontSize="16" FontWeight="SemiBold" />
+          <TextBlock Classes="muted" TextWrapping="Wrap" Text="Google needs every app to have its own key before anyone can sign in. You make it once, and it stays on this PC." />
+          <TextBlock TextWrapping="Wrap" LineHeight="22" Text="1. In Google Cloud, create a project and turn on the Photos Library API. Turn on the Google Drive API too if you want the storage bar.&#10;2. Create an OAuth client ID of type &quot;Desktop app&quot; and add yourself as a test user.&#10;3. Download its JSON file and choose it here." />
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Content="Open Google Cloud" Command="{Binding OpenGoogleCloudCommand}" />
+            <Button x:Name="ChooseKey" Classes="hot" Content="Choose the JSON file..." IsEnabled="{Binding !IsRunning}" />
+            <TextBlock Classes="accent" Text="{Binding KeyText}" VerticalAlignment="Center" />
+          </StackPanel>
+          <TextBlock Text="{Binding KeyError}" Foreground="{StaticResource Warn}" TextWrapping="Wrap" IsVisible="{Binding KeyError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <TextBlock Text="Compressor" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" />
+          <TextBlock Classes="muted" Text="{Binding EngineText, Mode=OneTime}" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <Border Background="#D0101419" IsVisible="{Binding IsHistoryOpen}">
+      <Border Classes="card" Width="820" MaxHeight="620" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="26">
+        <DockPanel>
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,14">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="head" Text="HISTORY" FontSize="17" />
+              <TextBlock Classes="muted" Text="{Binding HistoryText}" TextWrapping="Wrap" />
+            </StackPanel>
+            <Button Grid.Column="1" Content="Close" VerticalAlignment="Top" Command="{Binding CloseHistoryCommand}" />
+          </Grid>
+          <ScrollViewer>
+            <ItemsControl ItemsSource="{Binding Finished}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:OriginalRow">
+                  <Border BorderBrush="#39424E" BorderThickness="0,1,0,0" Padding="2,9,14,9">
+                    <Grid ColumnDefinitions="110,*,170,210">
+                      <TextBlock Classes="muted" Text="{Binding FinishedText}" />
+                      <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontFeatures="+tnum" />
+                      <TextBlock Grid.Column="3" Classes="muted" Text="{Binding StateText}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Border>
+  </Panel>
+</UserControl>

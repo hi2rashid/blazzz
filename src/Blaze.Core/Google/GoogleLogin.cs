@@ -47,6 +47,9 @@ namespace Blaze.Google
             "https://www.googleapis.com/auth/photoslibrary.edit.appcreateddata",
         };
 
+        /// <summary>Drive's most limited permission. It shows how full the account is, and none of the person's files. Optional.</summary>
+        public const string STORAGE_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+
         private readonly GoogleClient _client;
         private readonly HttpClient _http;
         private readonly TokenStore _store;
@@ -75,7 +78,7 @@ namespace Blaze.Google
                 ["client_id"] = _client.Id,
                 ["redirect_uri"] = redirect,
                 ["response_type"] = "code",
-                ["scope"] = string.Join(' ', SCOPES),
+                ["scope"] = string.Join(' ', SCOPES.Append(STORAGE_SCOPE)),
                 ["code_challenge"] = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))),
                 ["code_challenge_method"] = "S256",
                 ["state"] = state,

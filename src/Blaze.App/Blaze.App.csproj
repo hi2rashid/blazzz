@@ -4,7 +4,9 @@
     <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>Blaze</AssemblyName>
     <RootNamespace>Blaze.App</RootNamespace>
-    <Version>0.1.0</Version>
+    <Authors>Blaze</Authors>
+    <Version>0.2.0</Version>
+    <ApplicationIcon>Assets/blaze.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -17,6 +19,9 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.22" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.22" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets/**" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Blaze.Tests" />

@@ -8,7 +8,7 @@ namespace Blaze
         public static readonly QualityPreset Balanced = new("Balanced", "Up to 16 megapixels, quality 85", 16, 85);
         public static readonly QualityPreset Optimal = new("Optimal", "Up to 12 megapixels, quality 80", 12, 80);
         public static readonly QualityPreset Maximum = new("Maximum", "Up to 8 megapixels, quality 70", 8, 70);
-        public static readonly IReadOnlyList<QualityPreset> All = new[] { Balanced, Optimal, Maximum };
+        public static readonly IReadOnlyList<QualityPreset> All = new[] { Optimal, Maximum, Balanced };
     }
 
     internal enum ShrinkStatus
@@ -34,7 +34,7 @@ namespace Blaze
         /// <summary>A copy must be at least this much smaller to be worth replacing the original.</summary>
         public const double MIN_SAVING = 0.10;
 
-        public static ShrinkResult Shrink(string inputPath, string outputPath, QualityPreset preset)
+        public static ShrinkResult Shrink(string inputPath, string outputPath, QualityPreset preset, IProgress<double>? progress = null)
         {
             long before = new FileInfo(inputPath).Length;
             string picturePath = outputPath + ".picture";
@@ -47,6 +47,7 @@ namespace Blaze
                     return new ShrinkResult(ShrinkStatus.LeftAlone, before, before, "Only JPEG photos for now");
                 }
 
+                progress?.Report(20);
                 (uint width, uint height) = TargetSize(original.Width, original.Height, preset.Megapixels);
                 bool resize = width != original.Width;
 
@@ -72,6 +73,7 @@ namespace Blaze
                     smaller.Write(picturePath, MagickFormat.Jpeg);
                 }
 
+                progress?.Report(70);
                 if (JpegContainer.Rebuild(inputPath, picturePath, partPath) == false)
                 {
                     return new ShrinkResult(ShrinkStatus.LeftAlone, before, before, "Its details would not fit the smaller picture");
@@ -82,6 +84,7 @@ namespace Blaze
                     return new ShrinkResult(ShrinkStatus.Failed, before, before, $"The copy lost {lost}");
                 }
 
+                progress?.Report(85);
                 using MagickImage copy = new(partPath);
                 if (copy.Width != width || copy.Height != height || copy.Orientation != original.Orientation)
                 {
@@ -106,6 +109,36 @@ namespace Blaze
                 File.Delete(picturePath);
                 File.Delete(partPath);
             }
+        }
+
+        /// <summary>
+        /// About how large the copy will be: compresses a few pieces of the photo and scales up. Equal to
+        /// <paramref name="size"/> when a copy would probably not be worth it.
+        /// </summary>
+        public static long Estimate(IMagickImage<byte> photo, long size, QualityPreset preset)
+        {
+            const uint PIECE = 512, GRID = 3;
+            (uint width, _) = TargetSize(photo.Width, photo.Height, preset.Megapixels);
+            double scale = (double)width / photo.Width;
+            uint w = Math.Min(PIECE, photo.Width), h = Math.Min(PIECE, photo.Height);
+            long bytes = 0;
+            for (uint i = 0; i < GRID; i++)
+            {
+                // Along the diagonal: sky, middle and ground.
+                using IMagickImage<byte> piece = photo.CloneArea(new MagickGeometry((int)((photo.Width - w) * i / (GRID - 1)), (int)((photo.Height - h) * i / (GRID - 1)), w, h));
+                piece.ResetPage();
+                piece.Strip();
+                if (scale < 1)
+                {
+                    piece.Resize(new MagickGeometry((uint)Math.Max(1, w * scale), (uint)Math.Max(1, h * scale)) { IgnoreAspectRatio = true });
+                }
+
+                piece.Quality = (uint)preset.JpegQuality;
+                bytes += piece.ToByteArray(MagickFormat.Jpeg).Length;
+            }
+
+            long estimate = (long)(bytes / (double)GRID * photo.Width * photo.Height / ((double)w * h));
+            return estimate > size * (1 - MIN_SAVING) ? size : estimate;
         }
 
         /// <summary>Scales down to at most <paramref name="megapixels"/>, keeping the proportions. Never scales up.</summary>

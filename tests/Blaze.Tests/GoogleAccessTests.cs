@@ -23,7 +23,7 @@ namespace Blaze.Tests
             }
         }
 
-        private readonly string _dir = Directory.CreateTempSubdirectory("gpac-google-").FullName;
+        private readonly string _dir = Directory.CreateTempSubdirectory("blaze-google-").FullName;
         private readonly FakeGoogle _google = new();
         private readonly CancellationTokenSource _limit = new(TimeSpan.FromSeconds(20));
 

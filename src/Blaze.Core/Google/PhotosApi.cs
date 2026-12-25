@@ -45,12 +45,12 @@ namespace Blaze.Google
         /// Uploads one photo and asks Google for it again: returns only when Google has it with the expected size in
         /// pixels. Uploading the same bytes twice gives the same photo, so a repeated upload makes no duplicate.
         /// </summary>
-        public async Task<UploadedPhoto> UploadAsync(string path, string fileName, string? description, string? albumId, uint width, uint height, CancellationToken cancellationToken)
+        public async Task<UploadedPhoto> UploadAsync(string path, string fileName, string? description, string? albumId, uint width, uint height, CancellationToken cancellationToken, IProgress<double>? progress = null)
         {
             byte[] bytes = await File.ReadAllBytesAsync(path, cancellationToken);
             string token = await SendTextAsync(HttpMethod.Post, "uploads", () =>
             {
-                ByteArrayContent content = new(bytes);
+                ProgressContent content = new(bytes, progress);
                 content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
                 content.Headers.Add("X-Goog-Upload-Content-Type", "image/jpeg");
                 content.Headers.Add("X-Goog-Upload-Protocol", "raw");
@@ -87,6 +87,36 @@ namespace Blaze.Google
             }
 
             return new UploadedPhoto(id, (string?)stored["productUrl"]);
+        }
+
+        /// <summary>Reports how much has been sent, in percent.</summary>
+        private sealed class ProgressContent : HttpContent
+        {
+            private const int CHUNK = 64 * 1024;
+            private readonly byte[] _bytes;
+            private readonly IProgress<double>? _progress;
+
+            public ProgressContent(byte[] bytes, IProgress<double>? progress)
+            {
+                _bytes = bytes;
+                _progress = progress;
+            }
+
+            protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+            {
+                for (int at = 0; at < _bytes.Length; at += CHUNK)
+                {
+                    int count = Math.Min(CHUNK, _bytes.Length - at);
+                    await stream.WriteAsync(_bytes.AsMemory(at, count));
+                    _progress?.Report(100.0 * (at + count) / _bytes.Length);
+                }
+            }
+
+            protected override bool TryComputeLength(out long length)
+            {
+                length = _bytes.Length;
+                return true;
+            }
         }
 
         private static StringContent Json(JObject body) => new(body.ToString(), Encoding.UTF8, "application/json");

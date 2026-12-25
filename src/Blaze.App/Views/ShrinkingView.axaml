@@ -1,0 +1,77 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:Blaze.App" x:Class="Blaze.App.Views.ShrinkingView" x:DataType="vm:MainViewModel">
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom" Background="{StaticResource Header}" BorderBrush="#414B58" BorderThickness="0,1,0,0" Padding="28,11">
+      <TextBlock Classes="muted" Text="{Binding RunFooter}" TextTrimming="CharacterEllipsis" />
+    </Border>
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,590" Margin="28,26,28,0">
+      <StackPanel Spacing="6">
+        <TextBlock Classes="title" Text="{Binding RunTitle}" />
+        <TextBlock Classes="muted" Text="{Binding RunDetail}" FontSize="16" />
+        <TextBlock Classes="muted" Text="{Binding TimeText}" FontSize="16" />
+        <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,16,0,0" IsVisible="{Binding IsRunning}">
+          <Button Classes="metal" Command="{Binding PauseCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <Panel><PathIcon Data="{StaticResource Icon.pause}" IsVisible="{Binding !IsPaused}" /><PathIcon Data="{StaticResource Icon.play}" IsVisible="{Binding IsPaused}" /></Panel>
+              <TextBlock Text="{Binding PauseText}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="metal" Command="{Binding StopCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="9"><PathIcon Data="{StaticResource Icon.stop}" /><TextBlock Text="STOP" VerticalAlignment="Center" /></StackPanel>
+          </Button>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,16,0,0" IsVisible="{Binding !IsRunning}">
+          <Button Classes="primary" Content="Continue to step 04" Command="{Binding ReviewCommand}" IsVisible="{Binding CanReview}" />
+          <Button Classes="primary" Content="Open the copies" Command="{Binding OpenCopiesCommand}" IsVisible="{Binding CanOpenCopies}" />
+          <Button Content="Try the rest again" Command="{Binding RetryCommand}" IsVisible="{Binding CanRetry}" />
+        </StackPanel>
+      </StackPanel>
+      <vm:BrushedBorder Grid.Column="1" Background="#3C434D" BorderBrush="#8E97A3" BorderThickness="1.5" CornerRadius="10" Padding="24,18" BoxShadow="0 4 14 0 #80000000" VerticalAlignment="Top">
+        <StackPanel>
+          <Grid ColumnDefinitions="Auto,*">
+            <TextBlock Classes="metric" Text="{Binding SavedText}" FontSize="50" />
+            <TextBlock Grid.Column="1" Text="{Binding SavedLabel}" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="130" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,0,0" />
+          </Grid>
+          <TextBlock Classes="muted" Text="{Binding SavedDetail}" FontSize="15" Margin="0,2,0,14" />
+          <Grid ColumnDefinitions="*,Auto">
+            <vm:LedBar Value="{Binding RunPercent}" Height="18" />
+            <TextBlock Grid.Column="1" Text="{Binding RunPercentText}" Margin="12,0,0,0" VerticalAlignment="Center" FontFeatures="+tnum" />
+          </Grid>
+        </StackPanel>
+      </vm:BrushedBorder>
+    </Grid>
+    <TextBlock DockPanel.Dock="Top" Classes="head" Text="{Binding BatchTitle}" FontSize="17" Margin="28,24,28,12" />
+    <ScrollViewer>
+      <ItemsControl ItemsSource="{Binding Batch}" Margin="28,0,12,12">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="5" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:RunTile">
+            <Border Classes="card" Padding="9" Margin="0,0,16,16" ToolTip.Tip="{Binding Name}">
+              <StackPanel Spacing="7">
+                <Border Height="104" CornerRadius="5" ClipToBounds="True" Background="{StaticResource Well}"><Image Source="{Binding Thumbnail}" Stretch="UniformToFill" /></Border>
+                <Border Classes="pill" Classes.on="{Binding IsActive}" Classes.problem="{Binding IsProblem}">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Panel>
+                      <Panel.Styles><Style Selector="PathIcon"><Setter Property="Width" Value="13" /><Setter Property="Height" Value="13" /><Setter Property="Foreground" Value="{StaticResource AccentText}" /></Style></Panel.Styles>
+                      <PathIcon Data="{StaticResource Icon.check}" IsVisible="{Binding IsDone}" />
+                      <PathIcon Data="{StaticResource Icon.cloud-upload}" IsVisible="{Binding IsUploading}" />
+                      <PathIcon Data="{StaticResource Icon.cog}" IsVisible="{Binding IsCompressing}" />
+                      <PathIcon Data="{StaticResource Icon.timer-sand}" IsVisible="{Binding IsWaiting}" Foreground="{StaticResource Muted}" />
+                      <PathIcon Data="{StaticResource Icon.alert}" IsVisible="{Binding IsProblem}" Foreground="{StaticResource Warn}" />
+                    </Panel>
+                    <TextBlock Classes="badge" Classes.on="{Binding IsActive}" Text="{Binding Badge}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" FontFeatures="+tnum">
+                      <TextBlock.Styles>
+                        <Style Selector="TextBlock.badge"><Setter Property="Foreground" Value="#B8C2CF" /></Style>
+                        <Style Selector="TextBlock.badge.on"><Setter Property="Foreground" Value="{StaticResource AccentText}" /></Style>
+                      </TextBlock.Styles>
+                    </TextBlock>
+                  </StackPanel>
+                </Border>
+                <TextBlock Text="{Binding SizeText}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Note}" FontFeatures="+tnum" />
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

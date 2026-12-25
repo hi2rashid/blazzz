@@ -1,0 +1,75 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:Blaze.App" x:Class="Blaze.App.Views.WelcomeView" x:DataType="vm:MainViewModel">
+  <DockPanel>
+    <vm:BrushedBorder DockPanel.Dock="Bottom" Background="{StaticResource Silver}" BorderBrush="#E3E6EA" BorderThickness="0,1,0,0" Padding="30,15">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Spacing="8" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="{Binding ScanTitle}" Foreground="#171B21" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding ScanDetail}" Foreground="#2C333C" />
+          </StackPanel>
+          <vm:LedBar Value="{Binding ScanPercent}" />
+        </StackPanel>
+        <Button Grid.Column="1" Classes="primary" Content="Continue" FontSize="16" Padding="22,12" Margin="26,0,0,0" VerticalAlignment="Center" Command="{Binding ContinueCommand}" IsEnabled="{Binding CanContinue}" />
+      </Grid>
+    </vm:BrushedBorder>
+
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*" Margin="30,30,30,24">
+      <StackPanel Spacing="8">
+        <TextBlock Classes="title" Text="Reclaim your Google Photos storage" />
+        <TextBlock Classes="muted" FontSize="15.5" TextWrapping="Wrap" Text="Blaze safely shrinks your photos to free up Google cloud space, and keeps the date, place and camera details inside each photo." />
+      </StackPanel>
+      <TextBlock Grid.Row="1" Text="Step 1: Connect your Google Account" FontSize="19" FontWeight="SemiBold" Margin="0,26,0,12" />
+      <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="16">
+        <!-- Google's own rules: white, #747775 outline, Roboto Medium, standard G -->
+        <Button x:Name="GoogleButton" Background="White" BorderBrush="#747775" CornerRadius="4" Height="40" Padding="12,0" Command="{Binding SignInCommand}" IsVisible="{Binding !IsSignedIn}" IsEnabled="{Binding !IsSigningIn}">
+          <Button.Styles>
+            <Style Selector="Button:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#F2F2F2" /><Setter Property="BorderBrush" Value="#747775" /></Style>
+          </Button.Styles>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Viewbox Width="20" Height="20">
+              <Canvas Width="48" Height="48">
+                <Path Fill="#EA4335" Data="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                <Path Fill="#4285F4" Data="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                <Path Fill="#FBBC05" Data="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                <Path Fill="#34A853" Data="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+              </Canvas>
+            </Viewbox>
+            <TextBlock Text="{Binding SignInText}" Foreground="#1F1F1F" FontFamily="avares://Blaze/Assets#Roboto" FontWeight="Medium" FontSize="14" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <Button Content="Cancel" Command="{Binding CancelSignInCommand}" IsVisible="{Binding IsSigningIn}" />
+        <TextBlock Classes="muted" VerticalAlignment="Center" Text="You can also try Blaze first without signing in. Nothing is uploaded then." IsVisible="{Binding !IsSignedIn}" />
+      </StackPanel>
+      <Border Grid.Row="3" IsVisible="{Binding IsSignedIn}" Background="#3A2C22" BorderBrush="#9A5A30" BorderThickness="1" CornerRadius="9" Padding="16,13">
+        <StackPanel Spacing="11">
+          <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto">
+            <PathIcon Data="{StaticResource Icon.check}" Foreground="{StaticResource AccentText}" Margin="0,0,10,0" />
+            <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="15"><Run Text="Connected as " /><Run Text="{Binding Email}" FontWeight="Bold" /></TextBlock>
+            <TextBlock Grid.Column="2" Text="{Binding StorageText}" IsVisible="{Binding HasStorage}" VerticalAlignment="Center" FontSize="15" />
+            <TextBlock Grid.Column="3" Classes="accent" Text="{Binding StorageNote}" IsVisible="{Binding HasStorage}" VerticalAlignment="Center" FontSize="15" />
+            <Button Grid.Column="5" Classes="link" Content="Sign out" Command="{Binding SignOutCommand}" />
+          </Grid>
+          <vm:LedBar Value="{Binding StoragePercent}" IsVisible="{Binding HasStorage}" />
+        </StackPanel>
+      </Border>
+      <TextBlock Grid.Row="4" Text="Step 2: Add your photos" FontSize="19" FontWeight="SemiBold" Margin="0,26,0,12" />
+      <vm:DropFrame x:Name="Drop" Grid.Row="5" DragDrop.AllowDrop="True" MinHeight="200">
+        <Panel Background="Transparent">
+          <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="13" Margin="30,20">
+            <Panel Width="58" Height="48">
+              <Path Stretch="Fill" Data="M2,8 A3,3 0 0 1 5,5 H20 L25,11 H53 A3,3 0 0 1 56,14 V42 A4,4 0 0 1 52,46 H6 A4,4 0 0 1 2,42 Z" Fill="{StaticResource Silver}" Stroke="#6B7685" StrokeThickness="1" />
+              <Path Data="M25,16 H33 V27 H39 L29,38 L19,27 H25 Z" Fill="{StaticResource Orange}" />
+            </Panel>
+            <TextBlock Text="Drag &amp; drop your Google Photos .zip or photos here" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center" />
+            <Button x:Name="Browse" Classes="hot" Content="Browse local files..." FontSize="15" Padding="17,9" HorizontalAlignment="Center" IsEnabled="{Binding !IsScanning}" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+              <TextBlock Classes="muted" Text="Need your photos? " />
+              <Button Classes="link" Content="Open Google Photos" Command="{Binding OpenGooglePhotosCommand}" />
+              <TextBlock Classes="muted" Text=", select 10 to 50 photos and press Shift + D to download them." />
+            </StackPanel>
+          </StackPanel>
+        </Panel>
+      </vm:DropFrame>
+    </Grid>
+  </DockPanel>
+</UserControl>

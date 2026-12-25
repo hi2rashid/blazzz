@@ -1,7 +1,6 @@
-using System.Diagnostics;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Platform.Storage;
 
 namespace Blaze.App;
 
@@ -10,34 +9,45 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        AddPhotos.Click += async (_, _) =>
+        TitleBar.PointerPressed += (_, e) =>
         {
-            IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed == false)
             {
-                Title = "Choose up to 50 photos", AllowMultiple = true,
-                FileTypeFilter = new[] { new FilePickerFileType("Photos") { Patterns = new[] { "*.jpg", "*.jpeg", "*.zip" } } },
-            });
-            await TryAsync(files);
+                return;
+            }
+
+            if (e.ClickCount == 2)
+            {
+                ToggleMaximized();
+            }
+            else
+            {
+                BeginMoveDrag(e);
+            }
         };
-        AddHandler(DragDrop.DragOverEvent, (_, e) => e.DragEffects = Model.IsIdle && e.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None);
-        AddHandler(DragDrop.DropEvent, async (_, e) => await TryAsync(e.DataTransfer.TryGetFiles() ?? Array.Empty<IStorageItem>()));
-        DataContextChanged += (_, _) =>
+        Minimize.Click += (_, _) => WindowState = WindowState.Minimized;
+        Maximize.Click += (_, _) => ToggleMaximized();
+        CloseWindow.Click += (_, _) => Close();
+        KeyDown += (_, e) =>
         {
-            if (DataContext is MainViewModel model)
+            if (e.Key == Key.Escape && DataContext is MainViewModel model)
             {
-                model.OpenFolder = path => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+                model.CloseComparisonCommand.Execute(null);
+                model.CloseSettingsCommand.Execute(null);
+                model.CloseHistoryCommand.Execute(null);
             }
         };
     }
 
-    private MainViewModel Model => (MainViewModel)DataContext!;
-
-    private async Task TryAsync(IEnumerable<IStorageItem> files)
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
-        List<string> paths = files.Select(f => f.TryGetLocalPath()).OfType<string>().Where(File.Exists).ToList();
-        if (paths.Count > 0)
+        base.OnPropertyChanged(change);
+        if (change.Property == OffScreenMarginProperty || change.Property == WindowStateProperty)
         {
-            await Model.TryPhotosAsync(paths);
+            // A maximized window without the system frame is a little larger than the screen.
+            Padding = OffScreenMargin;
         }
     }
+
+    private void ToggleMaximized() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 }

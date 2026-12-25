@@ -1,0 +1,74 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:Blaze.App" x:Class="Blaze.App.Views.ReclaimView" x:DataType="vm:MainViewModel">
+  <DockPanel>
+    <vm:BrushedBorder DockPanel.Dock="Bottom" Background="{StaticResource Silver}" BorderBrush="#E3E6EA" BorderThickness="0,1,0,0" Padding="28,15">
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <StackPanel VerticalAlignment="Center" Spacing="3">
+          <TextBlock Text="Last step: empty the bin" Foreground="#171B21" FontWeight="SemiBold" />
+          <TextBlock Text="Deleted photos keep using your storage until the bin in Google Photos is emptied." Foreground="#2C333C" TextWrapping="Wrap" />
+        </StackPanel>
+        <Button Grid.Column="1" Command="{Binding OpenBinCommand}" VerticalAlignment="Center" Padding="16,11" Margin="0,0,14,0">
+          <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="{StaticResource Icon.delete-outline}" /><TextBlock Text="Open the bin" VerticalAlignment="Center" /></StackPanel>
+        </Button>
+        <Button Grid.Column="2" Classes="primary" Content="Finish &amp; View History" FontSize="15.5" Padding="20,12" VerticalAlignment="Center" Command="{Binding FinishCommand}" />
+      </Grid>
+    </vm:BrushedBorder>
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,590" Margin="28,26,28,0">
+      <StackPanel Spacing="8" Margin="0,0,26,0">
+        <TextBlock Classes="title" Text="RECLAIM YOUR STORAGE" />
+        <TextBlock Classes="muted" FontSize="15.5" TextWrapping="Wrap" Text="Google Photos has confirmed a smaller copy of every photo below. Delete each original yourself, then tick it here." />
+        <Border Background="#3A2C22" BorderBrush="#9A5A30" BorderThickness="1" CornerRadius="7" Padding="12,9" Margin="0,4,0,0">
+          <TextBlock TextWrapping="Wrap" FontSize="13"><Run Text="Keep the copy: " FontWeight="SemiBold" /><Run Text="its name ends in _blaze.jpg and it is in a Blaze_Shrunk album. The original has the name shown below." /></TextBlock>
+        </Border>
+      </StackPanel>
+      <vm:BrushedBorder Grid.Column="1" Background="#3C434D" BorderBrush="#8E97A3" BorderThickness="1.5" CornerRadius="10" Padding="24,18" BoxShadow="0 4 14 0 #80000000" VerticalAlignment="Top">
+        <StackPanel>
+          <Grid ColumnDefinitions="Auto,*">
+            <TextBlock Classes="metric" Text="{Binding ReclaimText}" FontSize="50" />
+            <TextBlock Grid.Column="1" Text="STILL TO DELETE" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="110" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,0,0" />
+          </Grid>
+          <TextBlock Classes="muted" Text="{Binding ReclaimDetail}" FontSize="15" Margin="0,2,0,14" />
+          <vm:LedBar Value="{Binding ReclaimPercent}" Height="18" />
+        </StackPanel>
+      </vm:BrushedBorder>
+    </Grid>
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="28,24,28,12">
+      <TextBlock Classes="head" Text="{Binding ReclaimCount}" FontSize="17" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Classes="link" Content="View history" Command="{Binding OpenHistoryCommand}" />
+    </Grid>
+    <Panel>
+      <Border Classes="card" Margin="28,0,28,24" IsVisible="{Binding !HasOriginals}">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+          <TextBlock Text="No originals to delete" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center" />
+          <TextBlock Classes="muted" Text="Photos appear here once Google Photos has confirmed their smaller copy." HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
+      <ScrollViewer IsVisible="{Binding HasOriginals}">
+        <ItemsControl ItemsSource="{Binding Originals}" Margin="28,0,28,12">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:OriginalRow">
+              <Border Classes="card" Padding="9" Margin="0,0,0,10">
+                <Grid ColumnDefinitions="Auto,*,210,Auto,Auto,Auto">
+                  <Border Width="92" Height="60" CornerRadius="5" ClipToBounds="True" Background="{StaticResource Well}"><Image Source="{Binding Thumbnail}" Stretch="UniformToFill" /></Border>
+                  <StackPanel Grid.Column="1" Margin="14,0" VerticalAlignment="Center" Spacing="4">
+                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="muted" Text="{Binding TakenText}" FontSize="13" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="4">
+                    <TextBlock Text="{Binding SizeText}" FontFeatures="+tnum" />
+                    <TextBlock Classes="accent" Text="{Binding SavingText}" FontSize="13" />
+                  </StackPanel>
+                  <Button Grid.Column="3" Classes="link" Content="See the copy" IsVisible="{Binding HasCopy}" VerticalAlignment="Center" Margin="0,0,16,0"
+                          Command="{Binding $parent[UserControl].((vm:MainViewModel)DataContext).OpenCopyCommand}" CommandParameter="{Binding}" />
+                  <Button Grid.Column="4" Classes="hot" VerticalAlignment="Center" Command="{Binding $parent[UserControl].((vm:MainViewModel)DataContext).FindOriginalCommand}" CommandParameter="{Binding}">
+                    <StackPanel Orientation="Horizontal" Spacing="8"><PathIcon Data="{StaticResource Icon.open-in-new}" Width="14" Height="14" /><TextBlock Text="Find the original" VerticalAlignment="Center" /></StackPanel>
+                  </Button>
+                  <CheckBox Grid.Column="5" IsChecked="{Binding IsDeleted}" Content="I deleted it" VerticalAlignment="Center" Margin="18,0,8,0" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Panel>
+  </DockPanel>
+</UserControl>

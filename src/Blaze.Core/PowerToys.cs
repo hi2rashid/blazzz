@@ -47,7 +47,7 @@ namespace Blaze
         public static string? Resize(string inputPath, string outputPath, uint width, uint height, int quality)
         {
             string exe = Find() ?? throw new InvalidOperationException("PowerToys Image Resizer was not found");
-            string work = Directory.CreateTempSubdirectory("gpac-powertoys-").FullName;
+            string work = Directory.CreateTempSubdirectory("blaze-powertoys-").FullName;
             try
             {
                 string input = Path.Combine(work, "photo.jpg");
