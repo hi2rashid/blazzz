@@ -30,6 +30,8 @@ namespace Blaze.Google
             _folder = folder;
         }
 
+        public string Session => _session;
+
         /// <summary>Largest first; videos, whose size Google doesn't tell, at the end.</summary>
         public IReadOnlyList<PhotoFile> Files { get; private set; } = Array.Empty<PhotoFile>();
 

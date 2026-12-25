@@ -11,14 +11,23 @@ A Windows app that makes the photos in your Google Photos library smaller, so th
 
 1. **Welcome.** Choose a folder on this computer for the work, press Connect Google Photos, and say what you want to shrink. Google's own page then opens, where you choose up to 2,000 photos. You can also use photos, or a .zip file of photos, from your PC.
 2. **Dashboard.** See the largest photos first, with everything selected. Untick what you want to keep, and choose the quality and the batch size (10, 25 or 50). Click a photo to compare before and after.
-3. **Shrinking.** Batch by batch, every photo is downloaded, compressed, uploaded to a new `Blazzz_Shrunk` album and confirmed.
+3. **Shrinking.** Batch by batch, every photo is downloaded, compressed, uploaded to a new `Blazzz_Shrunk` album and confirmed. Press Start once: see [Runs by itself](#runs-by-itself).
 4. **Reclaim.** Delete each original yourself in Google Photos, then empty the bin.
 
 Without connecting, the smaller copies stay in the `Copies` folder inside your work folder and nothing is uploaded.
 
+## Runs by itself
+
+- You can close the window. The run goes on next to the clock and tells you when it is done or needs you.
+- Without internet, or when Google allows no more for now, it waits and continues by itself.
+- When your Google storage is full, it tells you. Delete finished originals and empty the bin, and it continues.
+- After a restart, Blazzz opens when you log in to Windows and continues where it was.
+- Windows does not fall asleep by itself while photos are being shrunk. Nothing runs while the PC sleeps or is off, for example with the lid closed.
+- Stop ends the run for good. Quit, in the menu next to the clock, continues it next time.
+
 ## Privacy
 
-Photos go only between your computer and your own Google Photos. There is no server, no tracking and no advertising. The program talks to Google's sign-in, Photos and Drive addresses and to nothing else. Downloaded photos are removed from the work folder once they are shrunk, and copies once Google Photos has confirmed them. The history, small previews and the encrypted connection to Google stay in `%LOCALAPPDATA%\Blazzz`.
+Photos go only between your computer and your own Google Photos. There is no server, no tracking and no advertising. The program talks to Google's sign-in, Photos and Drive addresses and to nothing else. Downloaded photos are removed from the work folder once they are shrunk, and copies once Google Photos has confirmed them. The history, small previews and the encrypted connection to Google stay in `%LOCALAPPDATA%\Blazzz`. So does the list of photos still to do, until a run has ended.
 
 ## What to know
 

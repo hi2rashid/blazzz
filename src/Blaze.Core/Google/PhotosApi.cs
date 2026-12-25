@@ -58,7 +58,8 @@ namespace Blaze.Google
             string? id = (string?)result?["mediaItem"]?["id"];
             if (id == null)
             {
-                throw new PhotosApiException($"Google did not accept {fileName}: {(string?)result?["status"]?["message"] ?? "no reason given"}");
+                string reason = (string?)result?["status"]?["message"] ?? "no reason given";
+                throw reason.Contains("storage", StringComparison.OrdinalIgnoreCase) ? new StorageFullException() : new PhotosApiException($"Google did not accept {fileName}: {reason}");
             }
 
             JObject stored = await _api.SendAsync(HttpMethod.Get, "mediaItems/" + Uri.EscapeDataString(id), null, cancellationToken);

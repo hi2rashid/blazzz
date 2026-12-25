@@ -58,6 +58,22 @@ namespace Blaze.Google
             }
         }
 
+        /// <summary>Goes on with a choice made earlier, as long as Google still has it.</summary>
+        public async Task<ChosenPhotos> ReopenAsync(string session, string folder, IProgress<ScanProgress>? progress, CancellationToken cancellationToken)
+        {
+            ChosenPhotos photos = new(_api, session, folder);
+            try
+            {
+                await photos.LoadAsync(progress, cancellationToken);
+            }
+            catch (PhotosApiException e) when (e.IsBusy == false)
+            {
+                throw new ChoiceEndedException();
+            }
+
+            return photos;
+        }
+
         private async Task WaitAsync(string id, JObject session, CancellationToken cancellationToken)
         {
             DateTime? endUtc = null;

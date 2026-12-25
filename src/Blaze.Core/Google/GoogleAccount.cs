@@ -43,21 +43,38 @@ namespace Blaze.Google
     {
         private readonly PhotosApi _api;
         private readonly string _album;
-        private string? _albumId;
+        private readonly Func<CancellationToken, Task<GoogleAccount>> _account;
 
-        public AlbumUploader(PhotosApi api, string album, GoogleAccount account)
+        /// <param name="albumId">The album of an interrupted run, to go on with; null for a new one.</param>
+        public AlbumUploader(PhotosApi api, string album, string? albumId, GoogleAccount account, Func<CancellationToken, Task<GoogleAccount>> refresh)
         {
+            AlbumId = albumId;
+            _account = refresh;
             _api = api;
             _album = album;
             FreeBytes = account.Limit - account.Used;
         }
 
+        public string? AlbumId { get; private set; }
         public long? FreeBytes { get; private set; }
+
+        public async Task RefreshAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                GoogleAccount account = await _account(cancellationToken);
+                FreeBytes = account.Limit - account.Used;
+            }
+            catch (HttpRequestException)
+            {
+                // Offline as well: the next upload finds out.
+            }
+        }
 
         public async Task<UploadedPhoto> UploadAsync(string path, string fileName, uint width, uint height, IProgress<double> progress, CancellationToken cancellationToken)
         {
-            _albumId ??= await _api.CreateAlbumAsync(_album, cancellationToken);
-            UploadedPhoto photo = await _api.UploadAsync(path, fileName, null, _albumId, width, height, cancellationToken, progress);
+            AlbumId ??= await _api.CreateAlbumAsync(_album, cancellationToken);
+            UploadedPhoto photo = await _api.UploadAsync(path, fileName, null, AlbumId, width, height, cancellationToken, progress);
             FreeBytes -= new FileInfo(path).Length;
             return photo;
         }

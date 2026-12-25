@@ -9,6 +9,7 @@
         <TextBlock Classes="muted" Text="{Binding RunDetail}" FontSize="16" />
         <TextBlock Classes="muted" Text="{Binding TimeText}" FontSize="16" />
         <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,16,0,0" IsVisible="{Binding IsRunning}">
+          <Button Classes="primary" Content="Delete originals in step 04" Command="{Binding ReviewCommand}" IsVisible="{Binding IsStorageFull}" />
           <Button Classes="metal" Command="{Binding PauseCommand}">
             <StackPanel Orientation="Horizontal" Spacing="9">
               <Panel><PathIcon Data="{StaticResource Icon.pause}" IsVisible="{Binding !IsPaused}" /><PathIcon Data="{StaticResource Icon.play}" IsVisible="{Binding IsPaused}" /></Panel>

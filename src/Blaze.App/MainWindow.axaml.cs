@@ -47,6 +47,18 @@ public partial class MainWindow : Window
         };
     }
 
+    /// <summary>Closing the window doesn't end a run: it goes on next to the clock.</summary>
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (e.CloseReason == WindowCloseReason.WindowClosing && DataContext is MainViewModel { IsRunning: true } model)
+        {
+            e.Cancel = true;
+            Hide();
+            model.OnHidden();
+        }
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);

@@ -34,6 +34,10 @@ namespace Blaze.Tests
         public volatile bool IsChosen;
         public bool SessionClosed { get; private set; }
         public volatile bool LinksEnded;
+        public volatile bool IsOffline;
+        /// <summary>Every request needs a new access token, which Google gives until the connection has <see cref="Expired"/>.</summary>
+        public volatile bool ShortTokens;
+        public volatile bool Expired;
         public int Downloads;
         public string? MaxPhotos { get; private set; }
         public long Used { get; set; } = 112_400_000_000;
@@ -43,6 +47,11 @@ namespace Blaze.Tests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             string path = request.RequestUri!.AbsolutePath;
+            if (IsOffline)
+            {
+                throw new HttpRequestException(HttpRequestError.NameResolutionError);
+            }
+
             if (request.RequestUri.Host == "photospicker.googleapis.com" || path.StartsWith("/pick/"))
             {
                 Assert.Equal("a", request.Headers.Authorization?.Parameter);
@@ -92,6 +101,11 @@ namespace Blaze.Tests
             }
 
             byte[] body = request.Content == null ? Array.Empty<byte>() : await request.Content.ReadAsByteArrayAsync(cancellationToken);
+            if (path == "/token" && Expired && System.Text.Encoding.UTF8.GetString(body).Contains("grant_type=refresh_token"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("{\"error\":\"invalid_grant\"}") };
+            }
+
             return Fail(path) is HttpStatusCode status ? new HttpResponseMessage(status) { Content = new StringContent("{}") }
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Answer(path, body)) };
         }
@@ -112,7 +126,7 @@ namespace Blaze.Tests
             switch (path)
             {
                 case "/token":
-                    return new JObject { ["access_token"] = "a", ["refresh_token"] = "r", ["expires_in"] = 3600, ["scope"] = string.Join(' ', GoogleLogin.SCOPES) }.ToString();
+                    return new JObject { ["access_token"] = "a", ["refresh_token"] = "r", ["expires_in"] = ShortTokens ? 0 : 3600, ["scope"] = string.Join(' ', GoogleLogin.SCOPES) }.ToString();
                 case "/v1/sessions":
                     IsChosen = SessionClosed = false;
                     MaxPhotos = (string?)JObject.Parse(System.Text.Encoding.UTF8.GetString(body))["pickingConfig"]!["maxItemCount"];
@@ -164,7 +178,7 @@ namespace Blaze.Tests
         private string Copies => Path.Combine(Folder, "Copies");
         private AppServices Services(bool withFolder = true)
         {
-            AppServices services = new(Data, Folder, _library, url => { _opened.Add(url); _browser?.Invoke(url); }, _key);
+            AppServices services = new(Data, Folder, _library, url => { _opened.Add(url); _browser?.Invoke(url); }, _key) { Waits = new(TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50)) };
             if (withFolder)
             {
                 services.UseFolder(Folder);
@@ -258,7 +272,7 @@ namespace Blaze.Tests
             Assert.Equal(12, _library.Names.Count());
             Assert.All(_library.Names, n => Assert.EndsWith("_blazzz.jpg", n));
             Assert.StartsWith("Blazzz_Shrunk", Assert.Single(_library.Albums));
-            Assert.Empty(Directory.GetFiles(Copies, "*", SearchOption.AllDirectories)); // Google has them
+            Assert.Empty(Directory.GetFiles(Folder, "*_blazzz.jpg", SearchOption.AllDirectories)); // Google has them
             Assert.Equal(original, File.ReadAllBytes(zip));
 
             model.ReviewCommand.Execute(null);
@@ -316,20 +330,155 @@ namespace Blaze.Tests
             Assert.Equal(3, model.Originals.Count);
         }
 
+        private static async Task Until(Func<bool> done)
+        {
+            for (int i = 0; done() == false; i++)
+            {
+                Assert.True(i < 400, "It never happened.");
+                await Task.Delay(50);
+            }
+        }
+
         [AvaloniaFact]
-        public async Task Full_storage_stops_before_uploading()
+        public async Task Full_storage_waits_for_the_person_and_then_goes_on_by_itself()
         {
             SignInBefore();
             _library.Used = 114_999_990_000;
             using MainViewModel model = new(Services());
+            List<string> told = new();
+            model.Notify += (title, _) => told.Add(title);
             await model.StartAsync();
             await model.AddPhotosAsync(new[] { Zip(1) });
-            await model.StartShrinkingCommand.ExecuteAsync(null);
-
-            Assert.Contains("storage is full", model.Error);
+            Task run = model.StartShrinkingCommand.ExecuteAsync(null);
+            await Until(() => model.IsStorageFull);
+            Assert.Equal("GOOGLE STORAGE IS FULL", model.RunTitle);
             Assert.Empty(_library.Names);
-            Assert.Empty(model.Originals);
-            Assert.All(model.Batch, t => Assert.Equal("STOPPED", t.Badge));
+            model.ReviewCommand.Execute(null);
+            Assert.Equal((4, true), (model.Step, model.IsRunning));
+
+            _library.Used = 100_000_000_000; // the person has deleted something
+            await run;
+            Assert.Equal(("FINISHED", false, 3), (model.RunTitle, model.IsStorageFull, model.Originals.Count));
+            Assert.Equal(new[] { "Your Google storage is full", "Your photos are done" }, told);
+        }
+
+        [AvaloniaFact]
+        public async Task Without_internet_it_waits_and_goes_on()
+        {
+            SignInBefore();
+            Browse(() => { });
+            _library.Chosen.AddRange(Enumerable.Range(0, 4).Select(i => ($"{i}.jpg", "PHOTO", Photo(i))));
+            using MainViewModel model = new(Services());
+            await model.StartAsync();
+            await model.ChooseFromGoogleCommand.ExecuteAsync(null);
+            Task run = model.StartShrinkingCommand.ExecuteAsync(null);
+            _library.IsOffline = true;
+            await Until(() => model.RunTitle == "WAITING FOR THE INTERNET...");
+            await Task.Delay(1000);
+            Assert.DoesNotContain(model.Batch, t => t.Badge == "FAILED");
+            _library.IsOffline = false;
+            await run;
+            Assert.All(model.Batch, t => Assert.Equal("CONFIRMED", t.Badge));
+            Assert.Equal(4, _library.Names.Count());
+        }
+
+        private sealed class BusyUploader : IUploader
+        {
+            public int Tries;
+            public long? FreeBytes => null;
+            public Task RefreshAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+            public Task<UploadedPhoto> UploadAsync(string path, string name, uint width, uint height, IProgress<double> progress, CancellationToken cancellationToken) =>
+                ++Tries <= 2 ? throw new PhotosApiException("Enough for today.", isBusy: true) : Task.FromResult(new UploadedPhoto("id", "https://photos.google.com/x"));
+        }
+
+        [Fact]
+        public async Task When_google_allows_no_more_for_now_it_waits_and_goes_on()
+        {
+            BusyUploader uploader = new();
+            TimeSpan wait = TimeSpan.FromMilliseconds(20);
+            List<WaitReason> reasons = new();
+            IReadOnlyList<PhotoFile> files = PhotoSource.Open(new[] { Zip(3) }, Path.Combine(_dir, "work"), new Progress<ScanProgress>(), CancellationToken.None).Where(f => f.NotYet == null).ToList();
+            BatchRunner runner = new(files, 10, QualityPreset.All[0], Path.Combine(_dir, "copies"), new History(Path.Combine(_dir, "h.json")), uploader, new Waits(wait, wait, wait));
+            runner.Waiting += reasons.Add;
+            await runner.RunAsync(CancellationToken.None);
+            Assert.Equal(new[] { WaitReason.GoogleLimit, WaitReason.None }, reasons);
+            Assert.All(runner.Batches[0], i => Assert.Equal(PhotoState.Confirmed, i.State));
+        }
+
+        [AvaloniaTheory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task An_unfinished_run_goes_on_after_a_restart(bool fromGoogle)
+        {
+            SignInBefore();
+            Browse(() => { });
+            _library.Chosen.AddRange(Enumerable.Range(0, 5).Select(i => ($"{i}.jpg", "PHOTO", Photo(i))));
+            MainViewModel model = new(Services());
+            await model.StartAsync();
+            await (fromGoogle ? model.ChooseFromGoogleCommand.ExecuteAsync(null) : model.AddPhotosAsync(new[] { Zip(3) }));
+            model.Shown.Last(p => p.CanShrink).IsSelected = false; // stays out after the restart too
+            Task run = model.StartShrinkingCommand.ExecuteAsync(null);
+            await Until(() => model.Batch.Any(t => t.IsDone));
+            model.Dispose();
+            await run;
+            Assert.InRange(_library.Names.Count(), 1, 3);
+            Assert.False(_library.SessionClosed);
+
+            _library.IsOffline = true; // as right after the PC has started
+            using MainViewModel again = new(Services());
+            Task start = again.StartAsync();
+            await Task.Delay(300);
+            Assert.False(again.IsRunning);
+            _library.IsOffline = false;
+            await start;
+            Assert.Equal(("FINISHED", 3), (again.RunTitle, again.Step));
+            Assert.Equal(4, _library.Names.Distinct().Count());
+            Assert.Equal(4, again.Originals.Count);
+            Assert.Single(_library.Albums);
+
+            using MainViewModel third = new(Services());
+            await third.StartAsync();
+            Assert.False(third.HasRun); // nothing is left to do
+        }
+
+        [AvaloniaFact]
+        public async Task An_expired_connection_keeps_the_rest_for_after_connecting_again()
+        {
+            SignInBefore();
+            Browse(() => { });
+            _library.Chosen.AddRange(Enumerable.Range(0, 3).Select(i => ($"{i}.jpg", "PHOTO", Photo(i))));
+            using MainViewModel model = new(Services());
+            string told = "";
+            model.Notify += (title, _) => told = title;
+            _library.ShortTokens = true;
+            await model.StartAsync();
+            await model.ChooseFromGoogleCommand.ExecuteAsync(null);
+            _library.Expired = true;
+            await model.StartShrinkingCommand.ExecuteAsync(null);
+            Assert.Contains("Connect again", model.Error);
+            Assert.Equal(("Blazzz needs you", false), (told, model.CanRetry));
+
+            _library.Expired = false;
+            await model.SignInCommand.ExecuteAsync(null);
+            Assert.Equal("FINISHED", model.RunTitle);
+            Assert.Equal(3, _library.Names.Count());
+        }
+
+        [AvaloniaFact]
+        public async Task Closing_the_window_during_a_run_only_hides_it()
+        {
+            using MainViewModel model = new(Services());
+            MainWindow window = new() { DataContext = model };
+            window.Show();
+            await model.AddPhotosAsync(new[] { Zip(3) });
+            Task run = model.StartShrinkingCommand.ExecuteAsync(null);
+            window.Close();
+            Assert.False(window.IsVisible);
+            Assert.True(model.IsRunning);
+            await run;
+            Assert.Equal("FINISHED", model.RunTitle);
+            new Notice("a", "b", () => { }).Show();
         }
 
         [AvaloniaFact]

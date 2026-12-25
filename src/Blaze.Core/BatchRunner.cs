@@ -42,12 +42,27 @@ namespace Blaze
         /// <summary>Null when unknown.</summary>
         long? FreeBytes { get; }
 
+        /// <summary>Asks again how much is free.</summary>
+        Task RefreshAsync(CancellationToken cancellationToken);
+
         Task<UploadedPhoto> UploadAsync(string path, string fileName, uint width, uint height, IProgress<double> progress, CancellationToken cancellationToken);
     }
 
+    internal enum WaitReason
+    {
+        None,
+        Internet,
+        GoogleLimit,
+        /// <summary>The only one that needs the person: they have to delete originals.</summary>
+        Storage,
+    }
+
+    /// <summary>How long to wait before trying again.</summary>
+    internal sealed record Waits(TimeSpan Internet, TimeSpan GoogleLimit, TimeSpan Storage);
+
     internal sealed class StorageFullException : Exception
     {
-        public StorageFullException() : base("Your Google storage is full. Delete the finished originals in step 04, empty the bin, then shrink the rest.")
+        public StorageFullException() : base("Your Google storage is full.")
         {
         }
     }
@@ -62,19 +77,22 @@ namespace Blaze
         private readonly string _folder;
         private readonly History _history;
         private readonly IUploader? _uploader;
-        private const int MAX_OFFLINE = 3;
+        private const int MAX_TRIES = 5;
+        private readonly Waits _waits;
         private volatile TaskCompletionSource? _pause;
-        private int _offline;
+        private readonly object _reasonLock = new();
+        private WaitReason _downloadWaits, _uploadWaits, _reason;
 
         /// <param name="folder">Where the copies are made; they stay there when there is no uploader.</param>
         /// <param name="uploader">Null = only make the copies.</param>
-        public BatchRunner(IReadOnlyList<PhotoFile> photos, int batchSize, QualityPreset preset, string folder, History history, IUploader? uploader)
+        public BatchRunner(IReadOnlyList<PhotoFile> photos, int batchSize, QualityPreset preset, string folder, History history, IUploader? uploader, Waits? waits = null)
         {
             Batches = photos.Select(p => new RunItem(p)).Chunk(batchSize).ToList();
             _preset = preset;
             _folder = folder;
             _history = history;
             _uploader = uploader;
+            _waits = waits ?? new Waits(TimeSpan.FromSeconds(15), TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(1));
         }
 
         public IReadOnlyList<RunItem[]> Batches { get; }
@@ -82,6 +100,8 @@ namespace Blaze
         /// <summary>Raised on any thread, whenever something about the photo changed.</summary>
         public event Action<RunItem>? Changed;
         public event Action<int>? BatchStarted;
+        /// <summary>The run waits and goes on by itself; None once it does.</summary>
+        public event Action<WaitReason>? Waiting;
 
         public bool IsPaused
         {
@@ -183,29 +203,78 @@ namespace Blaze
             }
         }
 
+        /// <summary>
+        /// Goes on trying for as long as it is not the photo's fault, so nobody has to watch: without internet, when
+        /// Google allows no more for now, and when the storage is full. False when only this photo can't be done.
+        /// </summary>
+        private async Task<bool> PersistAsync(RunItem item, PhotoState state, Func<Task> work, CancellationToken cancellationToken)
+        {
+            for (int tries = 1; ; tries++)
+            {
+                Set(item, state);
+                try
+                {
+                    await work();
+                    Report(state, WaitReason.None);
+                    return true;
+                }
+                catch (HttpRequestException e) when (tries < MAX_TRIES || IsOffline(e))
+                {
+                    await WaitAsync(state, WaitReason.Internet, _waits.Internet, cancellationToken);
+                }
+                catch (TaskCanceledException) when (cancellationToken.IsCancellationRequested == false && tries < MAX_TRIES)
+                {
+                    await WaitAsync(state, WaitReason.Internet, _waits.Internet, cancellationToken);
+                }
+                catch (PhotosApiException e) when (e.IsBusy)
+                {
+                    await WaitAsync(state, WaitReason.GoogleLimit, _waits.GoogleLimit, cancellationToken);
+                }
+                catch (StorageFullException)
+                {
+                    await WaitAsync(state, WaitReason.Storage, _waits.Storage, cancellationToken);
+                    await _uploader!.RefreshAsync(cancellationToken);
+                }
+                catch (Exception e) when (e is HttpRequestException or PhotosApiException or IOException or MagickException
+                    || (e is TaskCanceledException && cancellationToken.IsCancellationRequested == false))
+                {
+                    Report(state, WaitReason.None);
+                    Set(item, PhotoState.Failed, e is HttpRequestException ? "The connection to Google broke off" : e is TaskCanceledException ? "Google took too long to answer" : e.Message);
+                    return false;
+                }
+            }
+        }
+
+        private static bool IsOffline(HttpRequestException e) =>
+            e.HttpRequestError is HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError;
+
+        private async Task WaitAsync(PhotoState state, WaitReason reason, TimeSpan time, CancellationToken cancellationToken)
+        {
+            Report(state, reason);
+            await Task.Delay(time, cancellationToken);
+            await WhilePausedAsync(cancellationToken);
+        }
+
+        /// <summary>Downloading goes on for a moment while an upload waits, which must not look as if the wait were over.</summary>
+        private void Report(PhotoState state, WaitReason reason)
+        {
+            lock (_reasonLock)
+            {
+                (_downloadWaits, _uploadWaits) = state == PhotoState.Uploading ? (_downloadWaits, reason) : (reason, _uploadWaits);
+                WaitReason now = _uploadWaits != WaitReason.None ? _uploadWaits : _downloadWaits;
+                if (_reason != now)
+                {
+                    _reason = now;
+                    Waiting?.Invoke(now);
+                }
+            }
+        }
+
         /// <summary>False when there is nothing to compress.</summary>
         private async Task<bool> DownloadAsync(RunItem item, CancellationToken cancellationToken)
         {
-            Set(item, PhotoState.Downloading);
-            try
+            if (await PersistAsync(item, PhotoState.Downloading, async () => item.File = await item.File.Fetch!(cancellationToken), cancellationToken) == false)
             {
-                item.File = await item.File.Fetch!(cancellationToken);
-                _offline = 0;
-            }
-            catch (HttpRequestException)
-            {
-                Set(item, PhotoState.Failed, "No connection to Google");
-                StopWhenOffline();
-                return false;
-            }
-            catch (TaskCanceledException) when (cancellationToken.IsCancellationRequested == false)
-            {
-                Set(item, PhotoState.Failed, "Google took too long to answer");
-                return false;
-            }
-            catch (PhotosApiException e) when (e.IsBusy == false)
-            {
-                Set(item, PhotoState.Failed, e.Message);
                 return false;
             }
 
@@ -227,47 +296,24 @@ namespace Blaze
             }
         }
 
-        /// <summary>Without internet, thousands of photos would all fail one by one.</summary>
-        private void StopWhenOffline()
-        {
-            if (Interlocked.Increment(ref _offline) >= MAX_OFFLINE)
-            {
-                throw new HttpRequestException("No connection to Google");
-            }
-        }
-
         private async Task UploadAsync(ChannelReader<(RunItem Item, string Copy)> ready, CancellationToken cancellationToken)
         {
             await foreach ((RunItem item, string copy) in ready.ReadAllAsync(cancellationToken))
             {
                 await WhilePausedAsync(cancellationToken);
-                if (_uploader!.FreeBytes < item.After)
+                await PersistAsync(item, PhotoState.Uploading, async () =>
                 {
-                    throw new StorageFullException();
-                }
+                    if (_uploader!.FreeBytes < item.After)
+                    {
+                        throw new StorageFullException();
+                    }
 
-                try
-                {
                     MagickImageInfo size = new(copy);
                     UploadedPhoto uploaded = await _uploader.UploadAsync(copy, CloudName(item.File.Name), size.Width, size.Height, new Step(this, item), cancellationToken);
                     _history.Add(new FinishedPhoto(item.File.Name, item.File.Hash, item.File.Size, item.After!.Value, item.File.Taken, DateTime.UtcNow, uploaded.Link) { LocationRemoved = item.File.LocationRemoved, Source = item.File.Source });
-                    _offline = 0;
                     Set(item, PhotoState.Confirmed);
-                    File.Delete(copy);
-                }
-                catch (HttpRequestException)
-                {
-                    Set(item, PhotoState.Failed, "No connection to Google");
-                    StopWhenOffline();
-                }
-                catch (TaskCanceledException) when (cancellationToken.IsCancellationRequested == false)
-                {
-                    Set(item, PhotoState.Failed, "Google took too long to answer");
-                }
-                catch (Exception e) when (e is PhotosApiException { IsBusy: false } or IOException or MagickException)
-                {
-                    Set(item, PhotoState.Failed, e.Message);
-                }
+                }, cancellationToken);
+                File.Delete(copy);
             }
         }
 

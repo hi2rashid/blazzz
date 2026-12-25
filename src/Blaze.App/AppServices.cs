@@ -46,6 +46,10 @@ internal sealed class AppServices
     /// <summary>Null when Blaze was built without a Google login key.</summary>
     public GoogleLogin? Login { get; }
 
+    /// <summary>Shorter in tests.</summary>
+    public Waits? Waits { get; init; }
+
+    private string RunPath => Path.Combine(_data, "run.json");
     private string SettingsPath => Path.Combine(_data, "settings.json");
     private string ThumbnailPath(string hash) => Path.Combine(_data, "thumbnails", hash + ".jpg");
 
@@ -93,8 +97,34 @@ internal sealed class AppServices
 
     public PhotosPicker Picker() => new(_http, Login!.AccessTokenAsync, Open);
 
-    public IUploader Uploader(GoogleAccount account) =>
-        new AlbumUploader(new PhotosApi(_http, Login!.AccessTokenAsync), $"{AppName.ALBUM} {DateTime.Now:yyyy-MM-dd HH-mm}", account);
+    public AlbumUploader Uploader(GoogleAccount account, string? albumId) =>
+        new(new PhotosApi(_http, Login!.AccessTokenAsync), $"{AppName.ALBUM} {DateTime.Now:yyyy-MM-dd HH-mm}", albumId, account,
+            async token => await AccountAsync(await Login.AccessTokenAsync(token), token));
+
+    /// <summary>Null when every run has finished.</summary>
+    public SavedRun? LoadRun()
+    {
+        try
+        {
+            return File.Exists(RunPath) ? JsonConvert.DeserializeObject<SavedRun>(File.ReadAllText(RunPath, Encoding.UTF8)) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public void SaveRun(SavedRun? run)
+    {
+        if (run == null)
+        {
+            File.Delete(RunPath);
+        }
+        else
+        {
+            DurableFile.WriteAllText(RunPath, JsonConvert.SerializeObject(run));
+        }
+    }
 
     public void SaveThumbnail(PhotoFile file)
     {

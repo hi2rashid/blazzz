@@ -153,6 +153,11 @@ namespace Blaze.Google
                     throw new GoogleLoginException("The connection to Google Photos has expired. Connect again.");
                 }
 
+                if ((int)response.StatusCode is >= 500 or 429)
+                {
+                    throw new HttpRequestException("Google does not answer right now.", null, response.StatusCode); // passes by itself
+                }
+
                 throw new GoogleLoginException($"Connecting to Google Photos failed ({(int)response.StatusCode} {(string?)json?["error"]}).");
             }
 
