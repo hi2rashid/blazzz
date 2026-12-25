@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IO.Compression;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -18,56 +19,23 @@ internal static class Bytes
     };
 }
 
-/// <summary>A file in the "10 largest" list.</summary>
-public sealed partial class FileRow : ObservableObject
-{
-    internal FileRow(LibraryItem item)
-    {
-        Item = item;
-        IsSelected = CanShrink;
-    }
-
-    internal LibraryItem Item { get; }
-    public string Name => Item.Name;
-    public string SizeText => Bytes.Text(Item.Size);
-    public string AlbumText => Item.Albums.Count == 0 ? "Not in an album" : string.Join(", ", Item.Albums);
-    public bool CanShrink => Item.NotYet == null;
-    public string NotYetText => Item.NotYet ?? "";
-    public string Placeholder => Item.Kind == MediaKind.Video ? "VIDEO" : Path.GetExtension(Item.Name).TrimStart('.').ToUpperInvariant();
-    [ObservableProperty] private bool _isSelected;
-    [ObservableProperty] private Bitmap? _thumbnail;
-}
-
-public sealed class AlbumRow
-{
-    internal AlbumRow(LibraryAlbum album, long largest)
-    {
-        Album = album;
-        Share = largest == 0 ? 0 : 100.0 * album.Size / largest;
-    }
-
-    internal LibraryAlbum Album { get; }
-    public string Title => Album.Title;
-    public string SizeText => Bytes.Text(Album.Size);
-    public double Share { get; }
-    public string CountText => $"{Album.Items.Count(i => i.Kind == MediaKind.Photo):N0} photos, {Album.Items.Count(i => i.Kind == MediaKind.Video):N0} videos, {Album.Items.Count(i => i.NotYet == null):N0} can be shrunk now";
-    public bool CanShrink => Album.Items.Any(i => i.NotYet == null);
-}
-
 /// <summary>One photo at one quality.</summary>
 public sealed partial class TryCell : ObservableObject
 {
     internal TryCell(QualityPreset preset) => Preset = preset;
     internal QualityPreset Preset { get; }
     internal ShrinkResult? Result { get; private set; }
+    internal string Original { get; private set; } = "";
+    internal string Copy { get; private set; } = "";
     public string Name => Preset.Name;
     [ObservableProperty] private string _status = "Waiting";
     [ObservableProperty] private string _detail = "";
     [ObservableProperty] private bool _isWorking;
     [ObservableProperty] private bool _isGood;
 
-    internal void Show(ShrinkResult result)
+    internal void Show(ShrinkResult result, string original, string copy)
     {
+        (Original, Copy) = (original, copy);
         Result = result;
         IsWorking = false;
         IsGood = result.Status == ShrinkStatus.Shrunk;
@@ -77,7 +45,7 @@ public sealed partial class TryCell : ObservableObject
             ShrinkStatus.LeftAlone => "Left alone",
             _ => "Failed",
         };
-        Detail = result.Status == ShrinkStatus.Shrunk ? $"{result.Similarity * 100:0.0}% alike on screen · {result.Note}" : result.Note;
+        Detail = result.Status == ShrinkStatus.Shrunk ? $"Made by {result.Note}" : result.Note;
     }
 }
 
@@ -111,15 +79,19 @@ public sealed partial class PresetTotal : ObservableObject
     [ObservableProperty] private string _detail = "";
 }
 
-/// <summary>The preview: reads an export and tries the three qualities on photos. Nothing is uploaded or deleted.</summary>
+public sealed record ComparisonView(string Title, string BeforeText, string AfterText, Bitmap Before, Bitmap After);
+
+/// <summary>The preview: tries the three qualities on a batch of photos. Nothing is uploaded or deleted.</summary>
 public sealed partial class MainViewModel : ObservableObject
 {
-    private const int TOP = 10;
+    private const int MAX_BATCH = 50;
+    private static readonly string[] JPEG = { ".jpg", ".jpeg" };
     private readonly string _outputRoot;
-    private TakeoutLibrary? _library;
     private CancellationTokenSource? _stop;
+    private string? _outputFolder;
 
-    public MainViewModel() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Blaze preview"))
+    // Not in Pictures: OneDrive often backs that folder up, which would upload every copy.
+    public MainViewModel() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Blaze preview"))
     {
     }
 
@@ -128,31 +100,21 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Set by the window: show a folder in the file manager.</summary>
     internal Action<string> OpenFolder { get; set; } = _ => { };
 
-    public string EngineText => PowerToys.Find() is string path ? $"PowerToys found: {path}" : "PowerToys Image Resizer was not found, so Blaze's own compressor does all the work.";
+    public string EngineText => PowerToys.Find() is string path
+        ? $"PowerToys found: {path}"
+        : "PowerToys Image Resizer was not found, so Blaze's own compressor does all the work.";
 
-    public ObservableCollection<FileRow> Files { get; } = new();
-    public ObservableCollection<AlbumRow> Albums { get; } = new();
     public ObservableCollection<TryRow> Tries { get; } = new();
     public PresetTotal[] Totals { get; } = QualityPreset.All.Select(p => new PresetTotal(p)).ToArray();
 
-    [ObservableProperty] private int _tab;
     [ObservableProperty] private string _error = "";
     [ObservableProperty] private string _message = "";
     [ObservableProperty] private double _progress;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsIdle))] private bool _isBusy;
-    [ObservableProperty] private bool _hasLibrary;
     [ObservableProperty] private bool _hasTries;
-    [ObservableProperty] private string _photosText = "";
-    [ObservableProperty] private string _videosText = "";
-    [ObservableProperty] private string _albumsText = "";
-    [ObservableProperty] private string _noteText = "";
-    /// <summary>0 = photos, 1 = videos, 2 = both.</summary>
-    [ObservableProperty] private int _filter;
-    private string? _outputFolder;
+    [ObservableProperty] private ComparisonView? _comparison;
 
     public bool IsIdle => IsBusy == false;
-
-    partial void OnFilterChanged(int value) => _ = ShowFilesAsync();
 
     [RelayCommand]
     private void Stop() => _stop?.Cancel();
@@ -166,110 +128,135 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    internal Task ReadExportAsync(IReadOnlyList<string> zips) => RunAsync("Reading the export", async cancel =>
-    {
-        Progress<ScanProgress> progress = new(p =>
-        {
-            Progress = p.Fraction * 100;
-            Message = $"Reading the export: {p.Files:N0} photos and videos found";
-        });
-        _library = await Task.Run(() => TakeoutLibrary.Read(zips, progress, cancel), cancel);
-        PhotosText = Bytes.Text(_library.TotalSize(MediaKind.Photo));
-        VideosText = Bytes.Text(_library.TotalSize(MediaKind.Video));
-        AlbumsText = $"{_library.Albums.Count:N0}";
-        int jpeg = _library.Items.Count(i => i.NotYet == null);
-        NoteText = $"{_library.Items.Count:N0} files. {jpeg:N0} photos can be shrunk now." +
-                   (_library.FromOthers > 0 ? $" {_library.FromOthers:N0} from other people's shared albums are left out, because they use their storage." : "");
-        Albums.Clear();
-        long largest = _library.Albums.FirstOrDefault()?.Size ?? 0;
-        foreach (LibraryAlbum album in _library.Albums)
-        {
-            Albums.Add(new AlbumRow(album, largest));
-        }
+    [RelayCommand]
+    private void CloseComparison() => Comparison = null;
 
-        HasLibrary = true;
-        Tab = 0;
-        await ShowFilesAsync();
-        return "Export read. Your .zip files were not changed.";
-    });
-
-    internal async Task ShowFilesAsync()
+    [RelayCommand]
+    private async Task CompareAsync(TryCell cell)
     {
-        if (_library == null)
+        if (cell.Result is not { Status: ShrinkStatus.Shrunk } result)
         {
             return;
         }
 
-        MediaKind? kind = Filter switch { 0 => MediaKind.Photo, 1 => MediaKind.Video, _ => null };
-        Files.Clear();
-        List<FileRow> rows = _library.Largest(kind).Take(TOP).Select(i => new FileRow(i)).ToList();
-        rows.ForEach(Files.Add);
-        foreach (FileRow row in rows.Where(r => r.Item.Kind == MediaKind.Photo))
+        try
         {
-            row.Thumbnail = await Task.Run(() => Thumbnail(row.Item.ExtractTo));
+            (Bitmap before, Bitmap after) = await Task.Run(() => SamePart(cell.Original, cell.Copy));
+            Comparison = new ComparisonView($"{Path.GetFileName(cell.Original)}, {cell.Name}", $"Original, {Bytes.Text(result.Before)}", $"{cell.Name}, {Bytes.Text(result.After)}", before, after);
+        }
+        catch (Exception e) when (e is MagickException or IOException)
+        {
+            Error = $"The two photos can't be opened any more: {e.Message}";
         }
     }
 
-    [RelayCommand]
-    private Task TrySelected() => TryAsync(Files.Where(f => f.IsSelected && f.CanShrink).Select(f => f.Item));
-
-    [RelayCommand]
-    private Task TryAlbum(AlbumRow row) => TryAsync(row.Album.Items.Where(i => i.NotYet == null).OrderByDescending(i => i.Size).Take(TOP));
-
-    private Task TryAsync(IEnumerable<LibraryItem> items) => TryAsync(items.Select(i => new TryRow(i.Name, i.Size, i.ExtractTo)).ToList());
-
-    internal Task TryPhotosAsync(IEnumerable<string> paths) =>
-        TryAsync(paths.Select(p => new TryRow(Path.GetFileName(p), new FileInfo(p).Length, to => File.Copy(p, to, true))).ToList());
-
-    private Task TryAsync(List<TryRow> rows)
+    /// <summary>JPEG photos, or .zip files that contain them.</summary>
+    internal Task TryPhotosAsync(IReadOnlyList<string> paths) => RunAsync(async cancel =>
     {
+        (List<TryRow> rows, int skipped) = await Task.Run(() => Open(paths), cancel);
         if (rows.Count == 0)
         {
-            Error = "Tick at least one photo that can be shrunk.";
-            return Task.CompletedTask;
+            throw new InvalidDataException("There are no JPEG photos in what you chose.");
         }
 
-        return RunAsync("Shrinking", async cancel =>
+        if (rows.Count > MAX_BATCH)
         {
-            Tries.Clear();
-            rows.ForEach(Tries.Add);
-            HasTries = true;
-            Tab = 2;
-            foreach (PresetTotal total in Totals)
-            {
-                (total.Saving, total.Detail) = ("–", "");
-            }
+            throw new InvalidDataException($"That is {rows.Count} photos. Choose at most {MAX_BATCH} at a time.");
+        }
 
-            _outputFolder = Path.Combine(_outputRoot, DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture));
-            string originals = Directory.CreateDirectory(Path.Combine(_outputFolder, "Original")).FullName;
-            foreach (QualityPreset preset in QualityPreset.All)
-            {
-                Directory.CreateDirectory(Path.Combine(_outputFolder, preset.Name));
-            }
+        Comparison = null;
+        Tries.Clear();
+        rows.ForEach(Tries.Add);
+        HasTries = true;
+        foreach (PresetTotal total in Totals)
+        {
+            (total.Saving, total.Detail) = ("–", "");
+        }
 
-            int done = 0;
-            for (int i = 0; i < rows.Count; i++)
+        _outputFolder = Path.Combine(_outputRoot, DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture));
+        string originals = Directory.CreateDirectory(Path.Combine(_outputFolder, "Original")).FullName;
+        foreach (QualityPreset preset in QualityPreset.All)
+        {
+            Directory.CreateDirectory(Path.Combine(_outputFolder, preset.Name));
+        }
+
+        int done = 0;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            TryRow row = rows[i];
+            // Numbered: names repeat within a library.
+            string name = $"{i + 1:00} {Safe(row.Name)}";
+            string original = Path.Combine(originals, name);
+            await Task.Run(() => row.CopyTo(original), cancel);
+            row.Thumbnail = await Task.Run(() => Thumbnail(original));
+            foreach (TryCell cell in row.Cells)
             {
-                TryRow row = rows[i];
-                // Numbered: names repeat within a library.
-                string name = $"{i + 1:00} {Safe(row.Name)}";
-                string original = Path.Combine(originals, name);
-                await Task.Run(() => row.CopyTo(original), cancel);
-                row.Thumbnail = await Task.Run(() => Thumbnail(original));
-                foreach (TryCell cell in row.Cells)
+                cancel.ThrowIfCancellationRequested();
+                Message = $"Shrinking photo {i + 1} of {rows.Count}: {row.Name}, {cell.Name}";
+                (cell.IsWorking, cell.Status) = (true, "Shrinking");
+                string copy = Path.Combine(_outputFolder, cell.Name, name);
+                cell.Show(await Task.Run(() => PhotoShrinker.Shrink(original, copy, cell.Preset)), original, copy);
+                Progress = 100.0 * ++done / (rows.Count * row.Cells.Length);
+                ShowTotals();
+            }
+        }
+
+        return $"Done. The copies are in {_outputFolder}" + (skipped > 0 ? $". Skipped because they are not JPEG photos: {skipped}." : "");
+    });
+
+    /// <summary>Largest first, so the photos that matter most show their result first.</summary>
+    private static (List<TryRow> Rows, int Skipped) Open(IReadOnlyList<string> paths)
+    {
+        List<(string Name, long Size, Action<string> CopyTo)> photos = new();
+        int skipped = 0;
+        foreach (string path in paths)
+        {
+            if (IsJpeg(path))
+            {
+                photos.Add((Path.GetFileName(path), new FileInfo(path).Length, to => File.Copy(path, to, true)));
+            }
+            else if (Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                ZipArchive zip;
+                try
                 {
-                    cancel.ThrowIfCancellationRequested();
-                    Message = $"Shrinking photo {i + 1} of {rows.Count}: {row.Name}, {cell.Name}";
-                    (cell.IsWorking, cell.Status) = (true, "Shrinking");
-                    cell.Show(await Task.Run(() => PhotoShrinker.Shrink(original, Path.Combine(_outputFolder, cell.Name, name), cell.Preset)));
-                    Progress = 100.0 * ++done / (rows.Count * row.Cells.Length);
-                    ShowTotals();
+                    zip = ZipFile.OpenRead(path);
+                }
+                catch (InvalidDataException)
+                {
+                    throw new InvalidDataException($"{Path.GetFileName(path)} is not a complete .zip file. Download it again.");
+                }
+
+                using (zip)
+                {
+                    foreach (ZipArchiveEntry entry in zip.Entries.Where(e => e.Name != ""))
+                    {
+                        if (IsJpeg(entry.Name) == false)
+                        {
+                            skipped++;
+                            continue;
+                        }
+
+                        string inside = entry.FullName;
+                        photos.Add((entry.Name, entry.Length, to =>
+                        {
+                            using ZipArchive again = ZipFile.OpenRead(path);
+                            (again.GetEntry(inside) ?? throw new InvalidDataException($"{inside} is no longer in {path}")).ExtractToFile(to, true);
+                        }));
+                    }
                 }
             }
+            else
+            {
+                skipped++;
+            }
+        }
 
-            return $"Done. The copies are in {_outputFolder}";
-        });
+        return (photos.OrderByDescending(p => p.Size).Select(p => new TryRow(p.Name, p.Size, p.CopyTo)).ToList(), skipped);
     }
+
+    private static bool IsJpeg(string path) => JPEG.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
     private void ShowTotals()
     {
@@ -282,7 +269,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private async Task RunAsync(string what, Func<CancellationToken, Task<string>> work)
+    private async Task RunAsync(Func<CancellationToken, Task<string>> work)
     {
         if (IsBusy)
         {
@@ -290,13 +277,10 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         using CancellationTokenSource stop = _stop = new();
-        (IsBusy, Error, Progress, Message) = (true, "", 0, what);
+        (IsBusy, Error, Progress, Message) = (true, "", 0, "Opening the photos");
         try
         {
-            string result = await work(stop.Token);
-            // Progress reports still queued must not replace it.
-            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
-            Message = result;
+            Message = await work(stop.Token);
         }
         catch (OperationCanceledException)
         {
@@ -318,25 +302,41 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private static string Safe(string name) => string.Concat(name.Select(c => c < ' ' || "<>:\"/\\|?*".Contains(c) ? '_' : c));
-
-    private static Bitmap? Thumbnail(Action<string> copyTo)
+    /// <summary>The middle of both photos as they look at the original's full size.</summary>
+    private static (Bitmap Before, Bitmap After) SamePart(string originalPath, string copyPath)
     {
-        string temp = Path.Combine(Path.GetTempPath(), $"blaze-{Guid.NewGuid():N}");
-        try
+        using MagickImage original = new(originalPath);
+        using MagickImage copy = new(copyPath);
+        original.AutoOrient();
+        copy.AutoOrient();
+        double scale = (double)original.Width / copy.Width;
+        uint width = Math.Min(original.Width, 900), height = Math.Min(original.Height, 900);
+        Bitmap before = Cut(original, width, height);
+        Bitmap after = Cut(copy, (uint)Math.Max(1, width / scale), (uint)Math.Max(1, height / scale));
+        return (before, after);
+
+        Bitmap Cut(MagickImage image, uint w, uint h)
         {
-            copyTo(temp);
-            return Thumbnail(temp);
-        }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-        finally
-        {
-            File.Delete(temp);
+            image.Crop(w, h, Gravity.Center);
+            image.ResetPage();
+            image.Resize(new MagickGeometry(width, height) { IgnoreAspectRatio = true });
+            ToScreen(image);
+            return new Bitmap(new MemoryStream(image.ToByteArray(MagickFormat.Png)));
         }
     }
+
+    /// <summary>The window draws sRGB; phones save wider colours with a profile.</summary>
+    private static void ToScreen(MagickImage image)
+    {
+        if (image.GetColorProfile() != null)
+        {
+            image.TransformColorSpace(ColorProfiles.SRGB);
+        }
+
+        image.Strip();
+    }
+
+    private static string Safe(string name) => string.Concat(name.Select(c => c < ' ' || "<>:\"/\\|?*".Contains(c) ? '_' : c));
 
     private static Bitmap? Thumbnail(string path)
     {
@@ -347,7 +347,7 @@ public sealed partial class MainViewModel : ObservableObject
             using MagickImage image = new(path, fast);
             image.AutoOrient();
             image.Thumbnail(200, 200);
-            image.Strip();
+            ToScreen(image);
             return new Bitmap(new MemoryStream(image.ToByteArray(MagickFormat.Png)));
         }
         catch (Exception e) when (e is MagickException or IOException)

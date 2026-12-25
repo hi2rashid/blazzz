@@ -110,7 +110,6 @@ namespace Blaze.Tests
 
             Assert.True(result.Status == ShrinkStatus.Shrunk, result.Note);
             Assert.Equal(new FileInfo(copy).Length, result.After);
-            Assert.InRange(result.Similarity!.Value, 0.5, 1);
             Assert.Null(JpegContainer.WhatIsLost(original, copy));
             Assert.Equal(SecondPicture(original), SecondPicture(copy));
             using MagickImage second = new(SecondPicture(copy));
@@ -164,7 +163,9 @@ namespace Blaze.Tests
         {
             string exe = Path.Combine(_dir, "fake-powertoys");
             File.WriteAllText(exe, "#!/bin/bash\n" + body);
+#pragma warning disable CA1416 // not used on Windows
             File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+#pragma warning restore CA1416
             PowerToys.OverridePath = exe;
         }
 

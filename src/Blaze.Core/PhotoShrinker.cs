@@ -20,8 +20,7 @@ namespace Blaze
         Failed,
     }
 
-    /// <summary><paramref name="Similarity"/>: how alike the two look at screen size, 0 to 1.</summary>
-    internal sealed record ShrinkResult(ShrinkStatus Status, long Before, long After, string Note, double? Similarity = null)
+    internal sealed record ShrinkResult(ShrinkStatus Status, long Before, long After, string Note)
     {
         public double Saving => Before == 0 ? 0 : 1 - (double)After / Before;
     }
@@ -34,9 +33,6 @@ namespace Blaze
     {
         /// <summary>A copy must be at least this much smaller to be worth replacing the original.</summary>
         public const double MIN_SAVING = 0.10;
-
-        /// <summary>Long side, in pixels, at which the copy is compared with the original.</summary>
-        private const uint SCREEN = 1600;
 
         public static ShrinkResult Shrink(string inputPath, string outputPath, QualityPreset preset)
         {
@@ -98,9 +94,8 @@ namespace Blaze
                     return new ShrinkResult(ShrinkStatus.LeftAlone, before, before, "Already small: a copy would save less than 10%");
                 }
 
-                double similarity = Similarity(original, copy);
                 File.Move(partPath, outputPath, true);
-                return new ShrinkResult(ShrinkStatus.Shrunk, before, after, powerToys ? "PowerToys" : "Blaze compressor", similarity);
+                return new ShrinkResult(ShrinkStatus.Shrunk, before, after, powerToys ? "PowerToys" : "Blaze compressor");
             }
             catch (Exception e) when (e is MagickException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
@@ -120,17 +115,6 @@ namespace Blaze
             return scale >= 1
                 ? (width, height)
                 : ((uint)Math.Max(1, Math.Floor(width * scale)), (uint)Math.Max(1, Math.Floor(height * scale)));
-        }
-
-        private static double Similarity(IMagickImage<byte> original, IMagickImage<byte> copy)
-        {
-            double scale = Math.Min(1, SCREEN / (double)Math.Max(copy.Width, copy.Height));
-            MagickGeometry size = new((uint)(copy.Width * scale), (uint)(copy.Height * scale)) { IgnoreAspectRatio = true };
-            using IMagickImage<byte> a = original.Clone();
-            using IMagickImage<byte> b = copy.Clone();
-            a.Resize(size);
-            b.Resize(size);
-            return a.Compare(b, ErrorMetric.StructuralSimilarity);
         }
     }
 }

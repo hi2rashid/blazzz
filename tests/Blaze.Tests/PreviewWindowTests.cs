@@ -19,7 +19,7 @@ namespace Blaze.Tests
     [CollectionDefinition("PowerToys", DisableParallelization = true)]
     public class PowerToysCollection;
 
-    /// <summary>The whole preview on a generated export. Set BLAZE_SHOTS to a folder to get pictures of the window.</summary>
+    /// <summary>The whole preview on generated photos. Set BLAZE_SHOTS to a folder to get pictures of the window.</summary>
     [Collection("PowerToys")]
     public sealed class PreviewWindowTests : IDisposable
     {
@@ -33,32 +33,21 @@ namespace Blaze.Tests
             Directory.Delete(_dir, true);
         }
 
-        private string MakeExport()
+        /// <summary>What the Google Photos website gives for several photos: one .zip, here with four photos and a video.</summary>
+        private string MakeZip()
         {
-            string path = Path.Combine(_dir, "takeout-001.zip");
+            string path = Path.Combine(_dir, "Photos-001.zip");
             using ZipArchive zip = ZipFile.Open(path, ZipArchiveMode.Create);
-            void Add(string name, byte[] bytes)
+            for (int i = 0; i < 4; i++)
             {
-                using Stream s = zip.CreateEntry("Takeout/Google Photos/" + name).Open();
-                s.Write(bytes);
-            }
-
-            Add("Family/metadata.json", "{\"title\":\"Family weekend\"}"u8.ToArray());
-            Add("Desert/metadata.json", "{\"title\":\"Desert trip\"}"u8.ToArray());
-            for (int i = 0; i < 12; i++)
-            {
-                using MagickImage image = new($"gradient:hsl({i * 30},70%,60%)-hsl({i * 30 + 60},60%,25%)", new MagickReadSettings { Width = (uint)(1200 + i * 60), Height = 900 });
-                image.AddNoise(NoiseType.Gaussian, 0.4);
+                using MagickImage image = new($"plasma:hsl({i * 80},70%,60%)-hsl({i * 80 + 60},60%,25%)", new MagickReadSettings { Width = (uint)(1200 + i * 60), Height = 900 });
+                image.AddNoise(NoiseType.Gaussian, 0.2);
                 image.Quality = 96;
-                byte[] jpeg = image.ToByteArray(MagickFormat.Jpeg);
-                Add($"Photos from 2024/IMG_{i:00}.jpg", jpeg);
-                Add($"{(i % 3 == 0 ? "Family" : "Desert")}/IMG_{i:00}.jpg", jpeg);
+                using Stream s = zip.CreateEntry($"IMG_{i:00}.jpg").Open();
+                s.Write(image.ToByteArray(MagickFormat.Jpeg));
             }
 
-            byte[] video = new byte[9_000_000];
-            new Random(1).NextBytes(video);
-            Add("Photos from 2024/VID_01.mp4", video);
-            Add("Photos from 2024/IMG_99.heic", video[..3_000_000]);
+            zip.CreateEntry("VID_01.mp4");
             return path;
         }
 
@@ -72,40 +61,40 @@ namespace Blaze.Tests
         }
 
         [AvaloniaFact]
-        public async Task An_export_can_be_explored_and_tried()
+        public async Task A_batch_can_be_tried_and_compared()
         {
             MainViewModel model = new(Path.Combine(_dir, "out"));
             MainWindow window = new() { DataContext = model };
             window.Show();
             Shot(window, "1-start");
+            string zip = MakeZip();
+            byte[] before = File.ReadAllBytes(zip);
+            model.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(model.Progress) && model.Progress is > 40 and < 50)
+                {
+                    Shot(window, "2-working");
+                }
+            };
 
-            string export = MakeExport();
-            byte[] before = File.ReadAllBytes(export);
-            await model.ReadExportAsync(new[] { export });
-            Shot(window, "2-largest");
+            await model.TryPhotosAsync(new[] { zip });
+            Shot(window, "3-done");
 
             Assert.Equal("", model.Error);
-            Assert.Equal(10, model.Files.Count);
-            Assert.False(model.Files[0].CanShrink); // the HEIC
-            Assert.True(model.Files[1].IsSelected);
-            Assert.NotNull(model.Files[1].Thumbnail);
-            model.Filter = 1;
-            Assert.Equal("VID_01.mp4", Assert.Single(model.Files).Name);
-            model.Filter = 2;
-            Assert.Equal("VID_01.mp4", model.Files[0].Name);
-            Assert.Equal(new[] { "Desert trip", "Family weekend" }, model.Albums.Select(a => a.Title));
-            model.Tab = 1;
-            Shot(window, "3-albums");
-
-            await model.TryAlbumCommand.ExecuteAsync(model.Albums[1]);
-            Shot(window, "4-before-after");
-
-            Assert.Equal((2, 4), (model.Tab, model.Tries.Count));
+            Assert.Contains("not JPEG photos: 1.", model.Message);
+            Assert.Equal(4, model.Tries.Count);
+            Assert.All(model.Tries, t => Assert.NotNull(t.Thumbnail));
             Assert.All(model.Tries.SelectMany(t => t.Cells), c => Assert.True(c.IsGood, c.Detail));
             Assert.Contains("smaller", model.Totals[0].Saving);
             string output = Assert.Single(Directory.GetDirectories(Path.Combine(_dir, "out")));
             Assert.All(new[] { "Original", "Balanced", "Optimal", "Maximum" }, f => Assert.Equal(4, Directory.GetFiles(Path.Combine(output, f)).Length));
-            Assert.Equal(before, File.ReadAllBytes(export));
+            Assert.Equal(before, File.ReadAllBytes(zip));
+
+            await model.CompareCommand.ExecuteAsync(model.Tries[0].Cells[2]);
+            Assert.Equal(model.Comparison!.Before.PixelSize, model.Comparison.After.PixelSize);
+            Shot(window, "4-compare");
+            model.CloseComparisonCommand.Execute(null);
+            Assert.Null(model.Comparison);
             window.Close();
         }
 
@@ -113,7 +102,6 @@ namespace Blaze.Tests
         public async Task Stopping_keeps_what_is_done()
         {
             MainViewModel model = new(Path.Combine(_dir, "out"));
-            await model.ReadExportAsync(new[] { MakeExport() });
             model.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName == nameof(model.Progress) && model.Progress > 0)
@@ -122,7 +110,7 @@ namespace Blaze.Tests
                 }
             };
 
-            await model.TrySelectedCommand.ExecuteAsync(null);
+            await model.TryPhotosAsync(new[] { MakeZip() });
 
             Assert.Equal("Stopped.", model.Message);
             Assert.True(model.IsIdle);
@@ -131,14 +119,22 @@ namespace Blaze.Tests
         }
 
         [AvaloniaFact]
-        public async Task A_wrong_file_shows_an_error()
+        public async Task Wrong_files_and_too_many_photos_are_explained()
         {
-            string bad = Path.Combine(_dir, "bad.zip");
+            string bad = Path.Combine(_dir, "bad.zip"), text = Path.Combine(_dir, "a.txt"), photo = Path.Combine(_dir, "a.jpg");
             File.WriteAllText(bad, "x");
+            File.WriteAllText(text, "x");
+            File.WriteAllText(photo, "x");
             MainViewModel model = new(_dir);
-            await model.ReadExportAsync(new[] { bad });
+
+            await model.TryPhotosAsync(new[] { bad });
             Assert.Contains("bad.zip", model.Error);
+            await model.TryPhotosAsync(new[] { text });
+            Assert.Contains("no JPEG", model.Error);
+            await model.TryPhotosAsync(Enumerable.Repeat(photo, 51).ToList());
+            Assert.Contains("at most 50", model.Error);
             Assert.True(model.IsIdle);
+            Assert.False(model.HasTries);
         }
     }
 }

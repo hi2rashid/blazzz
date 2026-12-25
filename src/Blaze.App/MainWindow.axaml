@@ -1,16 +1,16 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Blaze.App" x:Class="Blaze.App.MainWindow" x:DataType="vm:MainViewModel"
         Title="Blaze preview" Width="1120" Height="800" MinWidth="860" MinHeight="600"
-        WindowStartupLocation="CenterScreen" Background="{StaticResource Canvas}">
+        WindowStartupLocation="CenterScreen" Background="{StaticResource Canvas}" DragDrop.AllowDrop="True">
+  <Panel>
   <DockPanel>
     <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Trim}" BorderThickness="0,0,0,1" Padding="20,14">
-      <Grid ColumnDefinitions="*,Auto,Auto">
+      <Grid ColumnDefinitions="*,Auto">
         <StackPanel>
           <TextBlock Text="Blaze preview" FontSize="18" FontWeight="Bold" />
-          <TextBlock Classes="muted" Text="Reads your export and tries the compression on this PC. Nothing is uploaded or deleted." />
+          <TextBlock Classes="muted" Text="Tries the compression on this PC. Nothing is uploaded, and your photos are not changed." />
         </StackPanel>
-        <Button Grid.Column="1" Name="AddPhotos" Content="Try photos from this PC..." IsEnabled="{Binding IsIdle}" Margin="0,0,10,0" />
-        <Button Grid.Column="2" Name="AddExport" Classes="primary" Content="Add Takeout .zip files..." IsEnabled="{Binding IsIdle}" />
+        <Button Grid.Column="1" Name="AddPhotos" Classes="primary" Content="Choose photos..." IsEnabled="{Binding IsIdle}" VerticalAlignment="Center" />
       </Grid>
     </Border>
 
@@ -23,147 +23,98 @@
       </Grid>
     </Border>
 
-    <TabControl SelectedIndex="{Binding Tab}" Margin="12,6">
-      <TabItem Header="Largest files" FontSize="16">
-        <Panel>
-          <StackPanel IsVisible="{Binding !HasLibrary}" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" MaxWidth="560">
-            <TextBlock Text="Add your Google Takeout export" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" />
-            <TextBlock Classes="muted" TextWrapping="Wrap" TextAlignment="Center"
-                       Text="Choose all of its .zip files at once. Blaze then shows your 10 largest files and the albums that use the most space. No export yet? Try the compression on photos from this PC." />
-            <TextBlock Classes="muted" TextWrapping="Wrap" TextAlignment="Center" Text="{Binding EngineText, Mode=OneTime}" />
-          </StackPanel>
-          <DockPanel IsVisible="{Binding HasLibrary}">
-            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,*,*" Margin="0,4,0,0">
-              <Border Classes="panel" Margin="0,0,6,0"><StackPanel><TextBlock Classes="metric" Text="{Binding PhotosText}" /><TextBlock Classes="muted" Text="Photos" /></StackPanel></Border>
-              <Border Classes="panel" Grid.Column="1" Margin="6,0"><StackPanel><TextBlock Classes="metric" Text="{Binding VideosText}" /><TextBlock Classes="muted" Text="Videos" /></StackPanel></Border>
-              <Border Classes="panel" Grid.Column="2" Margin="6,0,0,0"><StackPanel><TextBlock Classes="metric" Text="{Binding AlbumsText}" /><TextBlock Classes="muted" Text="Albums" /></StackPanel></Border>
-            </Grid>
-            <TextBlock DockPanel.Dock="Top" Classes="muted" Text="{Binding NoteText}" TextWrapping="Wrap" Margin="0,8,0,0" />
-            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Margin="0,12,0,8">
-              <TextBlock Classes="head" Text="10 LARGEST FILES" VerticalAlignment="Center" />
-              <ListBox Grid.Column="1" SelectedIndex="{Binding Filter}" Background="{StaticResource Well}" CornerRadius="6" Margin="0,0,12,0">
-                <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ListBox.ItemsPanel>
-                <ListBoxItem Content="Photos" /><ListBoxItem Content="Videos" /><ListBoxItem Content="Both" />
-              </ListBox>
-              <Button Grid.Column="2" Classes="primary" Content="Try shrinking the ticked photos" Command="{Binding TrySelectedCommand}" IsEnabled="{Binding IsIdle}" />
-            </Grid>
-            <ScrollViewer>
-              <ItemsControl ItemsSource="{Binding Files}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:FileRow">
-                    <Border Classes="panel" Padding="10,8" Margin="0,0,8,6">
-                      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
-                        <CheckBox IsChecked="{Binding IsSelected}" IsEnabled="{Binding CanShrink}" MinWidth="0" Margin="0,0,10,0" />
-                        <Border Grid.Column="1" Width="64" Height="48" CornerRadius="4" ClipToBounds="True" Background="{StaticResource Well}">
-                          <Panel>
-                            <TextBlock Classes="muted" FontSize="10" Text="{Binding Placeholder}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
-                          </Panel>
-                        </Border>
-                        <StackPanel Grid.Column="2" Margin="12,0" VerticalAlignment="Center">
-                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Classes="muted" Text="{Binding AlbumText}" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                        <TextBlock Grid.Column="3" Text="{Binding NotYetText}" Foreground="{StaticResource Warn}" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,16,0" />
-                        <TextBlock Grid.Column="4" Text="{Binding SizeText}" FontWeight="Bold" FontFeatures="+tnum" FontSize="16" VerticalAlignment="Center" MinWidth="86" TextAlignment="Right" />
-                      </Grid>
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
-          </DockPanel>
-        </Panel>
-      </TabItem>
-
-      <TabItem Header="Albums" FontSize="16" IsEnabled="{Binding HasLibrary}">
-        <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Classes="head" Text="ALBUMS BY THE SPACE THEY USE" Margin="0,6,0,4" />
-          <TextBlock DockPanel.Dock="Top" Classes="muted" Text="A photo in two albums counts in both." Margin="0,0,0,8" />
-          <ScrollViewer>
-            <ItemsControl ItemsSource="{Binding Albums}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:AlbumRow">
-                  <Border Classes="panel" Padding="14,10" Margin="0,0,8,6">
-                    <Grid ColumnDefinitions="*,Auto,Auto">
-                      <StackPanel Spacing="5" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <ProgressBar Value="{Binding Share, Mode=OneTime}" />
-                        <TextBlock Classes="muted" Text="{Binding CountText}" />
-                      </StackPanel>
-                      <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontWeight="Bold" FontFeatures="+tnum" FontSize="16" VerticalAlignment="Center" Margin="20,0" MinWidth="80" TextAlignment="Right" />
-                      <Button Grid.Column="2" Content="Try its 10 largest" VerticalAlignment="Center" IsVisible="{Binding CanShrink}"
-                              Command="{Binding $parent[TabControl].((vm:MainViewModel)DataContext).TryAlbumCommand}" CommandParameter="{Binding}"
-                              IsEnabled="{Binding $parent[TabControl].((vm:MainViewModel)DataContext).IsIdle}" />
-                    </Grid>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
-        </DockPanel>
-      </TabItem>
-
-      <TabItem Header="Before and after" FontSize="16" IsEnabled="{Binding HasTries}">
-        <DockPanel>
-          <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding Totals}" Margin="0,4,2,0">
-            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:PresetTotal">
-                <Border Classes="panel" Margin="0,0,6,0">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                    <TextBlock Classes="metric" Text="{Binding Saving}" />
-                    <TextBlock Classes="muted" Text="{Binding Detail}" />
-                    <TextBlock Classes="muted" Text="{Binding Description}" />
+    <Panel Margin="20,12,12,8">
+      <Border IsVisible="{Binding !HasTries}" Background="{StaticResource Well}" BorderBrush="{StaticResource Trim}" BorderThickness="1" CornerRadius="10" Margin="0,0,8,0">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" MaxWidth="560">
+          <TextBlock Text="Drop up to 50 photos here" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" />
+          <TextBlock Classes="muted" TextWrapping="Wrap" TextAlignment="Center"
+                     Text="JPEG photos, or the .zip file you get when you download several photos from Google Photos. Blaze shrinks each one at three qualities so you can compare them." />
+          <TextBlock Classes="muted" TextWrapping="Wrap" TextAlignment="Center" Text="{Binding EngineText, Mode=OneTime}" />
+        </StackPanel>
+      </Border>
+      <DockPanel IsVisible="{Binding HasTries}">
+      <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding Totals}" Margin="0,4,2,0">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:PresetTotal">
+            <Border Classes="panel" Margin="0,0,6,0">
+              <StackPanel Spacing="2">
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                <TextBlock Classes="metric" Text="{Binding Saving}" />
+                <TextBlock Classes="muted" Text="{Binding Detail}" />
+                <TextBlock Classes="muted" Text="{Binding Description}" />
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,12,8,8">
+        <TextBlock Classes="head" Text="EVERY PHOTO AT EACH QUALITY" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Content="Open the folder to compare" Command="{Binding ShowResultsCommand}" />
+      </Grid>
+      <ScrollViewer>
+        <ItemsControl ItemsSource="{Binding Tries}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:TryRow">
+              <Border Classes="panel" Padding="10" Margin="0,0,8,6">
+                <Grid ColumnDefinitions="Auto,170,*">
+                  <Border Width="84" Height="63" CornerRadius="4" ClipToBounds="True" Background="{StaticResource Well}"><Image Source="{Binding Thumbnail}" Stretch="UniformToFill" /></Border>
+                  <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="muted" Text="{Binding SizeText}" />
                   </StackPanel>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,12,8,8">
-            <TextBlock Classes="head" Text="EVERY PHOTO AT EACH QUALITY" VerticalAlignment="Center" />
-            <Button Grid.Column="1" Content="Open the folder to compare" Command="{Binding ShowResultsCommand}" />
-          </Grid>
-          <ScrollViewer>
-            <ItemsControl ItemsSource="{Binding Tries}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:TryRow">
-                  <Border Classes="panel" Padding="10" Margin="0,0,8,6">
-                    <Grid ColumnDefinitions="Auto,170,*">
-                      <Border Width="84" Height="63" CornerRadius="4" ClipToBounds="True" Background="{StaticResource Well}"><Image Source="{Binding Thumbnail}" Stretch="UniformToFill" /></Border>
-                      <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Classes="muted" Text="{Binding SizeText}" />
-                      </StackPanel>
-                      <ItemsControl Grid.Column="2" ItemsSource="{Binding Cells}">
-                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate x:DataType="vm:TryCell">
-                            <Border Background="{StaticResource Well}" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
-                              <StackPanel>
-                                <TextBlock Classes="muted" Text="{Binding Name}" />
-                                <TextBlock Text="{Binding Status}" FontWeight="SemiBold" FontFeatures="+tnum" Classes.good="{Binding IsGood}" Classes.work="{Binding IsWorking}">
-                                  <TextBlock.Styles>
-                                    <Style Selector="TextBlock.good"><Setter Property="Foreground" Value="{StaticResource Good}" /></Style>
-                                    <Style Selector="TextBlock.work"><Setter Property="Foreground" Value="{StaticResource Accent}" /></Style>
-                                  </TextBlock.Styles>
-                                </TextBlock>
-                                <TextBlock Classes="muted" FontSize="11.5" Text="{Binding Detail}" TextWrapping="Wrap" />
-                                <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsWorking}" MinWidth="0" Margin="0,4,0,0" />
-                              </StackPanel>
-                            </Border>
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
-                    </Grid>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
-        </DockPanel>
-      </TabItem>
-    </TabControl>
+                  <ItemsControl Grid.Column="2" ItemsSource="{Binding Cells}">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:TryCell">
+                        <Border Background="{StaticResource Well}" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
+                          <StackPanel>
+                            <TextBlock Classes="muted" Text="{Binding Name}" />
+                            <TextBlock Text="{Binding Status}" FontWeight="SemiBold" FontFeatures="+tnum" Classes.good="{Binding IsGood}" Classes.work="{Binding IsWorking}">
+                              <TextBlock.Styles>
+                                <Style Selector="TextBlock.good"><Setter Property="Foreground" Value="{StaticResource Good}" /></Style>
+                                <Style Selector="TextBlock.work"><Setter Property="Foreground" Value="{StaticResource Accent}" /></Style>
+                              </TextBlock.Styles>
+                            </TextBlock>
+                            <TextBlock Classes="muted" FontSize="11.5" Text="{Binding Detail}" TextWrapping="Wrap" />
+                            <Button Content="Compare" FontSize="12" Padding="10,4" Margin="0,6,0,0" IsVisible="{Binding IsGood}"
+                                    Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).CompareCommand}" CommandParameter="{Binding}" />
+                            <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsWorking}" MinWidth="0" Margin="0,4,0,0" />
+                          </StackPanel>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+      </DockPanel>
+    </Panel>
   </DockPanel>
+
+  <Border IsVisible="{Binding Comparison, Converter={x:Static ObjectConverters.IsNotNull}}" Background="#14171C" Padding="24">
+    <DockPanel DataContext="{Binding Comparison}" x:DataType="vm:ComparisonView">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+        <StackPanel>
+          <TextBlock Text="{Binding Title}" FontSize="18" FontWeight="Bold" />
+          <TextBlock Classes="muted" Text="The middle of the photo at full size, the same part on both sides" />
+        </StackPanel>
+        <Button Grid.Column="1" Content="Close" Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).CloseComparisonCommand}" />
+      </Grid>
+      <Grid ColumnDefinitions="*,12,*">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="{Binding BeforeText}" FontWeight="SemiBold" Margin="0,0,0,6" />
+          <Image Source="{Binding Before}" Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Top" HorizontalAlignment="Left" />
+        </DockPanel>
+        <DockPanel Grid.Column="2">
+          <TextBlock DockPanel.Dock="Top" Text="{Binding AfterText}" FontWeight="SemiBold" Foreground="{StaticResource Good}" Margin="0,0,0,6" />
+          <Image Source="{Binding After}" Stretch="Uniform" StretchDirection="DownOnly" VerticalAlignment="Top" HorizontalAlignment="Left" />
+        </DockPanel>
+      </Grid>
+    </DockPanel>
+  </Border>
+  </Panel>
 </Window>
