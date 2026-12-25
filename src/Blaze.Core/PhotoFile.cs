@@ -20,8 +20,8 @@ namespace Blaze
         public string? Source { get; init; }
         /// <summary>Tells photos apart, also before they are downloaded.</summary>
         public string Key => Source ?? Hash;
-        /// <summary>Downloads the photo; null when it is already on this PC. The result has a path that can be deleted after use.</summary>
-        public Func<CancellationToken, Task<PhotoFile>>? Fetch { get; init; }
+        /// <summary>Downloads or unpacks the photo to this path; null when it already is a file of its own on this PC.</summary>
+        public Func<string, CancellationToken, Task<PhotoFile>>? Fetch { get; init; }
         public Func<CancellationToken, Task<byte[]?>>? FetchThumbnail { get; init; }
         public DateTime? Taken { get; init; }
         /// <summary>It came through Google, which removes the location; whether there was one is unknown.</summary>
@@ -52,20 +52,23 @@ namespace Blaze
         private static readonly string[] OTHER_PHOTOS = { ".heic", ".heif", ".png", ".webp", ".gif", ".avif", ".tif", ".tiff", ".bmp", ".dng" };
         private static readonly string[] VIDEOS = { ".mp4", ".mov", ".m4v", ".3gp", ".avi", ".mkv", ".webm", ".mts", ".wmv", ".mpg" };
 
-        /// <summary>Largest first, every photo once. Files from a .zip are unpacked into <paramref name="unpackTo"/>.</summary>
+        /// <summary>
+        /// Largest first, every photo once. Photos in a .zip are unpacked one at a time into <paramref name="unpackTo"/>
+        /// to look at them, and again when their turn comes.
+        /// </summary>
         public static IReadOnlyList<PhotoFile> Open(IEnumerable<string> paths, string unpackTo, IProgress<ScanProgress>? progress = null, CancellationToken cancellationToken = default)
         {
-            List<(string Name, string Path)> files = new();
+            List<Entry> files = new();
             foreach (string path in paths)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (IsOneOf(path, ".zip"))
                 {
-                    files.AddRange(Unpack(path, unpackTo, cancellationToken));
+                    files.AddRange(Entries(path));
                 }
                 else if (KindOf(path) != null)
                 {
-                    files.Add((Path.GetFileName(path), path));
+                    files.Add(new Entry(Path.GetFileName(path), path, null));
                 }
 
                 if (files.Count > MAX_FILES)
@@ -79,7 +82,7 @@ namespace Blaze
                 throw new InvalidDataException($"There are no photos in what you chose. {AppName.NAME} takes photos, or the .zip file from the Google Photos website.");
             }
 
-            return Read(files, progress, cancellationToken);
+            return Read(files, unpackTo, progress, cancellationToken);
         }
 
         /// <summary>The photo as Google delivered it.</summary>
@@ -106,7 +109,7 @@ namespace Blaze
             return KindOf(name) == MediaKind.Photo ? name : name + "." + (type is "jpeg" or "" ? "jpg" : type);
         }
 
-        private static IReadOnlyList<PhotoFile> Read(List<(string Name, string Path)> files, IProgress<ScanProgress>? progress, CancellationToken cancellationToken)
+        private static IReadOnlyList<PhotoFile> Read(List<Entry> files, string unpackTo, IProgress<ScanProgress>? progress, CancellationToken cancellationToken)
         {
             HashSet<string> clips = files.Where(f => IsOneOf(f.Name, VIDEOS)).Select(f => Path.GetFileNameWithoutExtension(f.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, PhotoFile> found = new();
@@ -114,7 +117,7 @@ namespace Blaze
             object gate = new();
             Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 4), CancellationToken = cancellationToken }, file =>
             {
-                PhotoFile photo = Read(file.Name, file.Path, clips);
+                PhotoFile photo = file.Number == null ? Read(file.Name, file.Path, clips) : ReadPacked(file, unpackTo, clips);
                 lock (gate)
                 {
                     found.TryAdd(photo.Hash, photo);
@@ -124,39 +127,62 @@ namespace Blaze
             return found.Values.OrderByDescending(p => p.Size).ThenBy(p => p.Name, StringComparer.Ordinal).ToList();
         }
 
-        private static IEnumerable<(string, string)> Unpack(string zipPath, string unpackTo, CancellationToken cancellationToken)
+        /// <param name="Path">Of the photo, or of the .zip it is in.</param>
+        /// <param name="Number">Which file in the .zip: names can repeat, or point outside a folder.</param>
+        private sealed record Entry(string Name, string Path, int? Number);
+
+        private static List<Entry> Entries(string zipPath)
         {
-            ZipArchive zip;
             try
             {
-                zip = ZipFile.OpenRead(zipPath);
+                using ZipArchive zip = ZipFile.OpenRead(zipPath);
+                List<Entry> entries = zip.Entries.Select((e, i) => new Entry(e.Name, zipPath, i)).Where(e => KindOf(e.Name) != null).ToList();
+                return entries.Count <= MAX_FILES ? entries
+                    : throw new InvalidDataException($"{Path.GetFileName(zipPath)} has {entries.Count} files. {AppName.NAME} takes up to {MAX_FILES} at a time.");
             }
-            catch (InvalidDataException)
+            catch (InvalidDataException e) when (e.Message.Contains(AppName.NAME, StringComparison.Ordinal) == false)
             {
                 throw new InvalidDataException($"{Path.GetFileName(zipPath)} is not a complete .zip file. Download it again.");
             }
+        }
 
-            using (zip)
+        private static PhotoFile ReadPacked(Entry entry, string unpackTo, HashSet<string> clips)
+        {
+            using ZipArchive zip = ZipFile.OpenRead(entry.Path);
+            ZipArchiveEntry packed = zip.Entries[entry.Number!.Value];
+            if (KindOf(entry.Name) == MediaKind.Video)
             {
-                List<ZipArchiveEntry> entries = zip.Entries.Where(e => KindOf(e.Name) != null).ToList();
-                if (entries.Count > MAX_FILES)
-                {
-                    throw new InvalidDataException($"{Path.GetFileName(zipPath)} has {entries.Count} files. {AppName.NAME} takes up to {MAX_FILES} at a time.");
-                }
-
-                string folder = Directory.CreateDirectory(Path.Combine(unpackTo, Guid.NewGuid().ToString("N"))).FullName;
-                List<(string, string)> files = new();
-                foreach (ZipArchiveEntry entry in entries)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    // A name of our own: names in a .zip can repeat or point outside the folder.
-                    string path = Path.Combine(folder, files.Count.ToString(CultureInfo.InvariantCulture) + Path.GetExtension(entry.Name));
-                    entry.ExtractToFile(path);
-                    files.Add((entry.Name, path));
-                }
-
-                return files;
+                return new PhotoFile(entry.Name, "", packed.Length, MediaKind.Video) { Hash = $"zip:{packed.Crc32:X8}{packed.Length}", NotYet = VIDEOS_LATER };
             }
+
+            Directory.CreateDirectory(unpackTo);
+            string path = Path.Combine(unpackTo, Guid.NewGuid().ToString("N") + Path.GetExtension(entry.Name));
+            try
+            {
+                packed.ExtractToFile(path);
+                PhotoFile photo = Read(entry.Name, path, clips);
+                return photo with { Path = "", Fetch = (to, token) => Task.Run(() => Unpack(entry, photo, to), token) };
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        private static PhotoFile Unpack(Entry entry, PhotoFile photo, string to)
+        {
+            using (ZipArchive zip = ZipFile.OpenRead(entry.Path))
+            {
+                zip.Entries[entry.Number!.Value].ExtractToFile(to + ".part", true);
+            }
+
+            if (Disk.Settle(to + ".part") != photo.Hash)
+            {
+                throw new IOException($"{Path.GetFileName(entry.Path)} has changed");
+            }
+
+            File.Move(to + ".part", to, true);
+            return photo with { Path = to };
         }
 
         private static PhotoFile Read(string name, string path, HashSet<string> clips, bool estimate = true)

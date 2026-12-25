@@ -9,6 +9,8 @@ internal sealed class AppSettings
 {
     /// <summary>Where all the work on photos happens; null until the person has chosen it.</summary>
     public string? Folder { get; set; }
+    /// <summary>Where the person keeps the originals that come from Google; null = nowhere.</summary>
+    public string? KeepFolder { get; set; }
     public int BatchSize { get; set; } = 10;
     public string Quality { get; set; } = QualityPreset.Optimal.Name;
 }
@@ -25,8 +27,10 @@ internal sealed class AppServices
         DefaultFolder = defaultFolder;
         _http = new HttpClient(network ?? new HttpClientHandler()) { Timeout = TimeSpan.FromMinutes(10) };
         Open = openUrl ?? (target => Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose());
-        History = new History(Path.Combine(_data, "history.json"));
         Settings = LoadSettings();
+        History = new History(Path.Combine(_data, "history.db"), Settings.Folder == null ? null : BackupPath);
+        OldHistory.TakeOver(_data, History);
+        CleanWork();
         if ((key ?? BuiltInKey()) is GoogleClient client)
         {
             Login = new GoogleLogin(client, _http, new TokenStore(Path.Combine(_data, "google-login")), Open);
@@ -47,32 +51,78 @@ internal sealed class AppServices
     public GoogleLogin? Login { get; }
 
     /// <summary>Shorter in tests.</summary>
-    public Waits? Waits { get; init; }
+    public RunOptions RunOptions { get; init; } = new();
 
-    private string RunPath => Path.Combine(_data, "run.json");
+    private string BackupPath => Path.Combine(Settings.Folder!, "Backup", "blazzz-history.db");
+    private string WorkPath => Path.Combine(Settings.Folder!, "Work");
     private string SettingsPath => Path.Combine(_data, "settings.json");
-    private string ThumbnailPath(string hash) => Path.Combine(_data, "thumbnails", hash + ".jpg");
 
-    /// <summary>For the photos that are being worked on. Also clears what a crash left behind.</summary>
-    public string NewWorkFolder()
+    /// <summary>A new folder for photos that are being worked on.</summary>
+    public string NewWorkFolder(string kind) => Directory.CreateDirectory(Path.Combine(WorkPath, kind + "-" + Guid.NewGuid().ToString("N"))).FullName;
+
+    /// <summary>Clears what a crash left behind, except what the unfinished run goes on with.</summary>
+    private void CleanWork()
     {
-        DirectoryInfo work = Directory.CreateDirectory(Path.Combine(Settings.Folder!, "Work"));
-        foreach (DirectoryInfo old in work.GetDirectories("run-*").Where(d => d.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-2)))
+        if (Settings.Folder == null || Directory.Exists(WorkPath) == false)
         {
-            try
-            {
-                old.Delete(true);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-            }
+            return;
         }
 
-        return work.CreateSubdirectory("run-" + Guid.NewGuid().ToString("N")).FullName;
+        string? needed = History.OpenRun()?.WorkFolder;
+        foreach (string old in new[] { "run-*", "view-*" }.SelectMany(kind => Directory.GetDirectories(WorkPath, kind)).Where(d => d != needed))
+        {
+            Delete(old);
+        }
+    }
+
+    public static void Delete(string? folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A photo is still being read; the next start clears it.
+        }
+    }
+
+    /// <summary>A copy of the history in the person's own folder: once a day, and after every run.</summary>
+    public void BackUp(bool now)
+    {
+        if (Settings.Folder == null || (now == false && File.Exists(BackupPath) && File.GetLastWriteTimeUtc(BackupPath) > DateTime.UtcNow.AddDays(-1)))
+        {
+            return;
+        }
+
+        try
+        {
+            History.Backup(BackupPath);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            // The history itself is fine; the next one is tried again.
+        }
+    }
+
+    /// <summary>Null turns it off. Throws when originals can't or shouldn't be kept in this folder.</summary>
+    public void KeepOriginals(string? folder)
+    {
+        Settings.KeepFolder = folder == null ? null : Checked(folder);
+        SaveSettings();
     }
 
     /// <summary>Throws when photos can't or shouldn't be kept in this folder.</summary>
     public void UseFolder(string folder)
+    {
+        Settings.Folder = Checked(folder);
+        SaveSettings();
+    }
+
+    private static string Checked(string folder)
     {
         folder = Path.GetFullPath(folder);
         foreach (string? cloud in new[] { "OneDrive", "OneDriveConsumer", "OneDriveCommercial" }.Select(Environment.GetEnvironmentVariable))
@@ -87,8 +137,7 @@ internal sealed class AppServices
         string test = Path.Combine(folder, Guid.NewGuid().ToString("N"));
         File.WriteAllText(test, "");
         File.Delete(test);
-        Settings.Folder = folder;
-        SaveSettings();
+        return folder;
     }
 
     public void SaveSettings() => DurableFile.WriteAllText(SettingsPath, JsonConvert.SerializeObject(Settings, Formatting.Indented));
@@ -97,45 +146,9 @@ internal sealed class AppServices
 
     public PhotosPicker Picker() => new(_http, Login!.AccessTokenAsync, Open);
 
-    public AlbumUploader Uploader(GoogleAccount account, string? albumId) =>
-        new(new PhotosApi(_http, Login!.AccessTokenAsync), $"{AppName.ALBUM} {DateTime.Now:yyyy-MM-dd HH-mm}", albumId, account,
+    public AlbumUploader Uploader(GoogleAccount account, string? albumId, Action<string> albumCreated) =>
+        new(new PhotosApi(_http, Login!.AccessTokenAsync), $"{AppName.ALBUM} {DateTime.Now:yyyy-MM-dd HH-mm}", albumId, albumCreated, account,
             async token => await AccountAsync(await Login.AccessTokenAsync(token), token));
-
-    /// <summary>Null when every run has finished.</summary>
-    public SavedRun? LoadRun()
-    {
-        try
-        {
-            return File.Exists(RunPath) ? JsonConvert.DeserializeObject<SavedRun>(File.ReadAllText(RunPath, Encoding.UTF8)) : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    public void SaveRun(SavedRun? run)
-    {
-        if (run == null)
-        {
-            File.Delete(RunPath);
-        }
-        else
-        {
-            DurableFile.WriteAllText(RunPath, JsonConvert.SerializeObject(run));
-        }
-    }
-
-    public void SaveThumbnail(PhotoFile file)
-    {
-        if (file.Thumbnail != null)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(ThumbnailPath(file.Hash))!);
-            File.WriteAllBytes(ThumbnailPath(file.Hash), file.Thumbnail);
-        }
-    }
-
-    public byte[]? LoadThumbnail(string hash) => File.Exists(ThumbnailPath(hash)) ? File.ReadAllBytes(ThumbnailPath(hash)) : null;
 
     /// <summary>google-login-key.json from the top folder of the source, put into the program when it is built.</summary>
     private static GoogleClient? BuiltInKey()

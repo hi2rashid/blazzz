@@ -89,7 +89,7 @@ namespace Blaze.Tests
                 int at = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query)["pageToken"] is string page ? int.Parse(page) : 0;
                 JObject list = new() { ["mediaItems"] = new JArray(new JObject
                 {
-                    ["id"] = "p" + at, ["type"] = Chosen[at].Type,
+                    ["id"] = "p" + at, ["type"] = Chosen[at].Type, ["createTime"] = "2024-05-06T07:08:09Z",
                     ["mediaFile"] = new JObject { ["baseUrl"] = $"https://lh3.googleusercontent.com/pick/{at}", ["mimeType"] = "image/jpeg", ["filename"] = Chosen[at].Name, ["mediaFileMetadata"] = Size(Chosen[at].Bytes) },
                 }) };
                 if (at + 1 < Chosen.Count)
@@ -164,12 +164,20 @@ namespace Blaze.Tests
         private readonly List<string> _opened = new();
         private GoogleClient? _key;
         private Action<string>? _browser;
+        private readonly List<AppServices> _services = new();
+        private long _free = long.MaxValue;
 
         public AppTests() => PowerToys.OverridePath = "";
 
         public void Dispose()
         {
             PowerToys.OverridePath = null;
+            foreach (AppServices services in _services)
+            {
+                services.History.Dispose();
+            }
+
+            Thread.Sleep(100); // a backup may just be ending
             Directory.Delete(_dir, true);
         }
 
@@ -178,7 +186,8 @@ namespace Blaze.Tests
         private string Copies => Path.Combine(Folder, "Copies");
         private AppServices Services(bool withFolder = true)
         {
-            AppServices services = new(Data, Folder, _library, url => { _opened.Add(url); _browser?.Invoke(url); }, _key) { Waits = new(TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50)) };
+            AppServices services = new(Data, Folder, _library, url => { _opened.Add(url); _browser?.Invoke(url); }, _key) { RunOptions = new RunOptions { Waits = new(TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50)), FreeSpace = _ => _free } };
+            _services.Add(services);
             if (withFolder)
             {
                 services.UseFolder(Folder);
@@ -399,7 +408,9 @@ namespace Blaze.Tests
             TimeSpan wait = TimeSpan.FromMilliseconds(20);
             List<WaitReason> reasons = new();
             IReadOnlyList<PhotoFile> files = PhotoSource.Open(new[] { Zip(3) }, Path.Combine(_dir, "work"), new Progress<ScanProgress>(), CancellationToken.None).Where(f => f.NotYet == null).ToList();
-            BatchRunner runner = new(files, 10, QualityPreset.All[0], Path.Combine(_dir, "copies"), new History(Path.Combine(_dir, "h.json")), uploader, new Waits(wait, wait, wait));
+            using History history = new(Path.Combine(_dir, "h.db"));
+            history.StartRun(new SavedRun(), files, Array.Empty<PhotoFile>());
+            BatchRunner runner = new(files, 10, QualityPreset.All[0], Path.Combine(_dir, "copies"), Path.Combine(_dir, "work"), history, uploader, new RunOptions { Waits = new(wait, wait, wait), FreeSpace = _ => null });
             runner.Waiting += reasons.Add;
             await runner.RunAsync(CancellationToken.None);
             Assert.Equal(new[] { WaitReason.GoogleLimit, WaitReason.None }, reasons);
@@ -433,6 +444,7 @@ namespace Blaze.Tests
             _library.IsOffline = false;
             await start;
             Assert.Equal(("FINISHED", 3), (again.RunTitle, again.Step));
+            Assert.Contains("of 4 photos", again.Resumed);
             Assert.Equal(4, _library.Names.Distinct().Count());
             Assert.Equal(4, again.Originals.Count);
             Assert.Single(_library.Albums);
@@ -440,6 +452,92 @@ namespace Blaze.Tests
             using MainViewModel third = new(Services());
             await third.StartAsync();
             Assert.False(third.HasRun); // nothing is left to do
+        }
+
+        [AvaloniaFact]
+        public async Task After_a_long_break_what_is_on_this_pc_is_finished_and_the_rest_is_chosen_again()
+        {
+            SignInBefore();
+            Browse(() => { });
+            _library.Chosen.AddRange(Enumerable.Range(0, 5).Select(i => ($"{i}.jpg", "PHOTO", Photo(i))));
+            MainViewModel model = new(Services());
+            await model.StartAsync();
+            await model.ChooseFromGoogleCommand.ExecuteAsync(null);
+            _library.Fail = path => path == "/v1/uploads" ? HttpStatusCode.TooManyRequests : null; // copies wait on this PC
+            Task run = model.StartShrinkingCommand.ExecuteAsync(null);
+            History history = _services[0].History;
+            await Until(() => history.Pending(1).Count(p => p.CopyFile != null) >= 2);
+            model.Dispose();
+            await run;
+            int copies = history.Pending(1).Count(p => p.CopyFile != null);
+            Assert.Empty(_library.Names);
+
+            _library.Fail = path => path == "/v1/mediaItems" ? HttpStatusCode.NotFound : null; // weeks later
+            using MainViewModel again = new(Services());
+            string told = "";
+            again.Notify += (_, text) => told = text;
+            await again.StartAsync();
+            Assert.InRange(_library.Names.Count(), copies, 4);
+            int left = 5 - _library.Names.Count();
+            Assert.Contains($"{left} photo", again.Error);
+            Assert.Contains("6 May 2024", again.Error);
+            Assert.Equal(again.Error, told);
+            Assert.False(again.CanRetry);
+
+            _library.Fail = _ => null;
+            await again.ChooseFromGoogleCommand.ExecuteAsync(null);
+            Assert.Equal(left.ToString(), again.CountText);
+            await again.StartShrinkingCommand.ExecuteAsync(null);
+            Assert.Equal(5, _library.Names.Count());
+            again.OpenHistoryCommand.Execute(null);
+            Assert.Equal(5, again.HistoryRows.Count);
+            Assert.Contains("5 photos done", again.HistoryText);
+            again.HistoryRows[0].ToggleCommand.Execute(null);
+            Assert.Contains(again.HistoryRows[0].Steps, s => s.What.Contains("confirmed"));
+        }
+
+        [AvaloniaFact]
+        public async Task A_full_computer_and_a_missing_drive_are_waited_for()
+        {
+            SignInBefore();
+            Browse(() => { });
+            string drive = Path.Combine(_dir, "drive"), away = drive + "-away";
+            _library.Chosen.AddRange(Enumerable.Range(0, 2).Select(i => ("same.jpg", "PHOTO", Photo(i))));
+            using MainViewModel model = new(Services());
+            List<string> told = new();
+            model.Notify += (_, text) => told.Add(text);
+            await model.StartAsync();
+            model.KeepOriginals(drive);
+            Assert.True(model.KeepsOriginals);
+            await model.ChooseFromGoogleCommand.ExecuteAsync(null);
+            _free = 1_000_000_000;
+            Directory.Move(drive, away);
+            Task run = model.StartShrinkingCommand.ExecuteAsync(null);
+            await Until(() => model.RunTitle == "THIS COMPUTER IS FULL");
+            Assert.Equal(0, _library.Downloads);
+            _free = long.MaxValue;
+            await Until(() => model.RunTitle == "WAITING FOR YOUR DRIVE...");
+            Assert.Empty(_library.Names);
+            Directory.Move(away, drive);
+            await run;
+            Assert.Equal("FINISHED", model.RunTitle);
+            Assert.Contains(told, t => t.Contains("2.0 GB"));
+            Assert.Equal(_library.Chosen.Select(c => c.Bytes.Length).Order(), Directory.GetFiles(Path.Combine(drive, "2024")).Select(f => (int)new FileInfo(f).Length).Order());
+        }
+
+        [AvaloniaFact]
+        public async Task The_history_of_earlier_versions_is_taken_over()
+        {
+            Directory.CreateDirectory(Path.Combine(Data, "thumbnails"));
+            File.WriteAllBytes(Path.Combine(Data, "thumbnails", "AB.jpg"), Photo(1));
+            File.WriteAllText(Path.Combine(Data, "history.json"), """[{"Name":"a.jpg","Hash":"AB","Before":1000,"After":400,"Taken":"2024-05-06T07:08:09","FinishedUtc":"2026-12-25T16:00:00Z","CopyLink":"https://photos.google.com/a","LocationRemoved":true,"Source":"google:1","OriginalDeleted":false}]""");
+            using MainViewModel model = new(Services());
+            await model.StartAsync();
+            OriginalRow row = Assert.Single(model.Originals);
+            Assert.Equal(("a.jpg", true, true), (row.Name, row.LocationRemoved, row.HasCopy));
+            Assert.NotNull(row.Thumbnail);
+            Assert.False(File.Exists(Path.Combine(Data, "history.json")));
+            Assert.Single(new MainViewModel(Services()).Originals);
         }
 
         [AvaloniaFact]
@@ -588,7 +686,7 @@ namespace Blaze.Tests
             Assert.Equal(2, model.Batch.Count(t => t.Badge == "CONFIRMED"));
             Assert.Equal("LEFT ALONE", model.Batch.Single(t => t.Name == "clip.jpg").Badge); // Google leaves the clip out
             Assert.True(model.OriginalsHaveLocation);
-            Assert.Empty(Directory.GetFiles(Folder, "*", SearchOption.AllDirectories)); // nothing is left on this PC
+            Assert.All(Directory.GetFiles(Folder, "*", SearchOption.AllDirectories), f => Assert.Contains("history", Path.GetFileName(f))); // no photo is left on this PC
 
             // Choosing the same photos again doesn't do them twice.
             await model.ChooseFromGoogleCommand.ExecuteAsync(null);
@@ -664,7 +762,7 @@ namespace Blaze.Tests
             Assert.Equal((true, true, "", other), (model.HasFolder, model.CanConnect, model.Error, model.FolderText));
             await model.AddPhotosAsync(new[] { Path.Combine(_dir, "Photos-001.zip") });
             Assert.True(model.CanContinue);
-            Assert.NotEmpty(Directory.GetFiles(other, "*.jpg", SearchOption.AllDirectories));
+            Assert.Empty(Directory.GetFiles(other, "*.jpg", SearchOption.AllDirectories)); // unpacked one at a time, when its turn comes
             model.Dispose();
             Assert.Empty(Directory.GetFiles(other, "*", SearchOption.AllDirectories));
             using MainViewModel again = new(Services(withFolder: false));

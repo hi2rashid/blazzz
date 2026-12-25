@@ -9,9 +9,11 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Blaze" />
     <InternalsVisibleTo Include="Blaze.Tests" />
+    <InternalsVisibleTo Include="Blaze.Crash" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.0.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>

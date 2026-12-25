@@ -37,41 +37,91 @@
           <TextBlock Text="{Binding Email}" />
           <TextBlock Classes="muted" TextWrapping="Wrap" Text="This app only sees the photos you choose and the copies it uploads. It can't delete anything from your library." />
           <Button Content="Disconnect" Command="{Binding SignOutCommand}" IsVisible="{Binding IsSignedIn}" IsEnabled="{Binding !IsRunning}" />
+          <TextBlock Text="Keep my originals" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" />
+          <TextBlock Classes="muted" TextWrapping="Wrap" Text="Saves every full original from Google Photos in a folder you pick, for example on an external drive, before you delete it there. It needs as much space as the originals, and they have no location, because Google removes it." />
+          <TextBlock Text="{Binding KeepText}" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button x:Name="KeepFolder" Content="Choose a folder" />
+            <Button Content="Turn off" Command="{Binding StopKeepingCommand}" IsVisible="{Binding KeepsOriginals}" />
+          </StackPanel>
           <TextBlock Text="Compressor" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,0" />
           <TextBlock Classes="muted" Text="{Binding EngineText, Mode=OneTime}" TextWrapping="Wrap" />
         </StackPanel>
       </Border>
     </Border>
 
-    <Border Background="#D0101419" IsVisible="{Binding IsHistoryOpen}">
-      <Border Classes="card" Width="820" MaxHeight="620" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="26">
-        <DockPanel>
-          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,14">
-            <StackPanel Spacing="4">
-              <TextBlock Classes="head" Text="HISTORY" FontSize="17" />
-              <TextBlock Classes="muted" Text="{Binding HistoryText}" TextWrapping="Wrap" />
-            </StackPanel>
-            <Button Grid.Column="1" Content="Close" VerticalAlignment="Top" Command="{Binding CloseHistoryCommand}" />
-          </Grid>
-          <ScrollViewer>
-            <ItemsControl ItemsSource="{Binding Finished}">
-              <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:OriginalRow">
-                  <Border BorderBrush="#39424E" BorderThickness="0,1,0,0" Padding="2,9,14,9">
-                    <Grid ColumnDefinitions="110,*,170,210">
-                      <TextBlock Classes="muted" Text="{Binding FinishedText}" />
-                      <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                      <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontFeatures="+tnum" />
-                      <TextBlock Grid.Column="3" Classes="muted" Text="{Binding StateText}" />
+    <Border Background="{StaticResource Canvas}" Padding="26" IsVisible="{Binding IsHistoryOpen}">
+      <DockPanel>
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,14">
+          <StackPanel Spacing="5">
+            <TextBlock Classes="title" Text="HISTORY" />
+            <TextBlock Classes="muted" Text="{Binding HistoryText}" TextWrapping="Wrap" />
+            <TextBlock Classes="accent" Text="{Binding HistoryNote}" TextWrapping="Wrap" IsVisible="{Binding HistoryNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+          <Button x:Name="Export" Grid.Column="1" Content="Save as an Excel list" VerticalAlignment="Top" Margin="0,0,12,0" />
+          <Button Grid.Column="2" Content="Close" VerticalAlignment="Top" Command="{Binding CloseHistoryCommand}" />
+        </Grid>
+        <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding HistoryTabs}" Margin="0,0,0,14">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:HistoryTab">
+              <Button Classes="tab" Classes.on="{Binding IsSelected}" Content="{Binding Title}" Margin="0,0,8,6" Command="{Binding $parent[UserControl].((vm:MainViewModel)DataContext).ShowHistoryCommand}" CommandParameter="{Binding}">
+                <Button.Styles><Style Selector="Button.tab.on"><Setter Property="BorderBrush" Value="{StaticResource Accent}" /><Setter Property="FontWeight" Value="SemiBold" /></Style></Button.Styles>
+              </Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button DockPanel.Dock="Bottom" Content="Show more" HorizontalAlignment="Center" Margin="0,12,0,0" Command="{Binding ShowMoreHistoryCommand}" IsVisible="{Binding HasMoreHistory}" />
+        <ScrollViewer>
+          <ItemsControl ItemsSource="{Binding HistoryRows}">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:HistoryRow">
+                <Border Classes="card" Padding="9" Margin="0,0,14,8">
+                  <StackPanel>
+                    <Grid ColumnDefinitions="Auto,*,210,280,104,Auto">
+                      <Border Width="72" Height="48" CornerRadius="5" ClipToBounds="True" Background="{StaticResource Well}"><Image Source="{Binding Thumbnail}" Stretch="UniformToFill" /></Border>
+                      <StackPanel Grid.Column="1" Margin="14,0" VerticalAlignment="Center" Spacing="3">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Classes="muted" Text="{Binding TakenText}" FontSize="13" />
+                      </StackPanel>
+                      <TextBlock Grid.Column="2" Text="{Binding SizeText}" VerticalAlignment="Center" FontFeatures="+tnum" />
+                      <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="3" Margin="0,0,12,0">
+                        <TextBlock Classes="state" Classes.problem="{Binding HasProblem}" Text="{Binding StateText}">
+                          <TextBlock.Styles><Style Selector="TextBlock.state.problem"><Setter Property="Foreground" Value="{StaticResource Warn}" /></Style></TextBlock.Styles>
+                        </TextBlock>
+                        <TextBlock Classes="detail" Classes.lost="{Binding LostSomething}" Text="{Binding DetailText}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DetailText}">
+                          <TextBlock.Styles>
+                            <Style Selector="TextBlock.detail"><Setter Property="Foreground" Value="{StaticResource Muted}" /></Style>
+                            <Style Selector="TextBlock.detail.lost"><Setter Property="Foreground" Value="{StaticResource Warn}" /></Style>
+                          </TextBlock.Styles>
+                        </TextBlock>
+                      </StackPanel>
+                      <Button Grid.Column="4" Classes="link" Content="See the copy" IsVisible="{Binding HasCopy}" VerticalAlignment="Center" Margin="0,0,14,0"
+                              Command="{Binding $parent[UserControl].((vm:MainViewModel)DataContext).OpenHistoryCopyCommand}" CommandParameter="{Binding}" />
+                      <Button Grid.Column="5" Content="Steps" VerticalAlignment="Center" Command="{Binding ToggleCommand}" />
                     </Grid>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
-        </DockPanel>
-      </Border>
+                    <StackPanel IsVisible="{Binding IsOpen}" Margin="86,10,0,4" Spacing="4">
+                      <ItemsControl ItemsSource="{Binding Steps}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:HistoryStep">
+                            <Grid ColumnDefinitions="180,*" Margin="0,2">
+                              <TextBlock Classes="muted" Text="{Binding When}" FontFeatures="+tnum" />
+                              <TextBlock Grid.Column="1" Text="{Binding What}" TextWrapping="Wrap" />
+                            </Grid>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <TextBlock Classes="muted" Text="{Binding CopyText}" IsVisible="{Binding CopyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                      <TextBlock Classes="muted" Text="{Binding KeptText}" TextWrapping="Wrap" IsVisible="{Binding KeptText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
     </Border>
   </Panel>
 </UserControl>

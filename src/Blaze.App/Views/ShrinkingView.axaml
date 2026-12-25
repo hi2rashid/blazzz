@@ -3,6 +3,16 @@
     <Border DockPanel.Dock="Bottom" Background="{StaticResource Header}" BorderBrush="#414B58" BorderThickness="0,1,0,0" Padding="28,11">
       <TextBlock Classes="muted" Text="{Binding RunFooter}" TextTrimming="CharacterEllipsis" />
     </Border>
+    <Border DockPanel.Dock="Top" Background="#1F3329" BorderBrush="{StaticResource Good}" BorderThickness="0,0,0,1" Padding="28,9" IsVisible="{Binding Resumed, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <PathIcon Data="{StaticResource Icon.history}" Foreground="{StaticResource Good}" Margin="0,0,10,0" />
+        <TextBlock Grid.Column="1" Text="{Binding Resumed}" TextWrapping="Wrap" VerticalAlignment="Center" />
+        <Button Grid.Column="2" Classes="plain" Padding="6" Command="{Binding ClearResumedCommand}" AutomationProperties.Name="Close message"><PathIcon Data="{StaticResource Icon.close}" Width="12" Height="12" /></Button>
+      </Grid>
+    </Border>
+    <Border DockPanel.Dock="Top" Background="#3A2E14" BorderBrush="{StaticResource Warn}" BorderThickness="0,0,0,1" Padding="28,9" IsVisible="{Binding EndWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+      <TextBlock Text="{Binding EndWarning}" TextWrapping="Wrap" />
+    </Border>
     <Grid DockPanel.Dock="Top" ColumnDefinitions="*,590" Margin="28,26,28,0">
       <StackPanel Spacing="6">
         <TextBlock Classes="title" Text="{Binding RunTitle}" />

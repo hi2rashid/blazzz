@@ -14,8 +14,7 @@ public partial class WelcomeView : UserControl
         {
             button.Click += async (_, _) =>
             {
-                IReadOnlyList<IStorageFolder> folders = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Choose a folder on this computer" });
-                if (folders.FirstOrDefault()?.TryGetLocalPath() is string path)
+                if (await Pick.FolderAsync(this, "Choose a folder on this computer") is string path)
                 {
                     ((MainViewModel)DataContext!).UseFolder(path);
                 }
@@ -46,6 +45,9 @@ internal static class Pick
         {
             Title = title, AllowMultiple = several, FileTypeFilter = new[] { new FilePickerFileType(kind) { Patterns = patterns } },
         }));
+
+    public static async Task<string?> FolderAsync(Control owner, string title) =>
+        (await TopLevel.GetTopLevel(owner)!.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title })).FirstOrDefault()?.TryGetLocalPath();
 
     /// <summary>A dropped folder stands for the files in it.</summary>
     public static IReadOnlyList<string> Paths(IEnumerable<IStorageItem> items) =>

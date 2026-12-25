@@ -6,6 +6,7 @@ using Blaze.Google;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ImageMagick;
+using Microsoft.Data.Sqlite;
 
 namespace Blaze.App;
 
@@ -13,6 +14,9 @@ namespace Blaze.App;
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private const int TOP = 10;
+    private const string SOURCE_GONE = "The photos can no longer be reached";
+    private const string ALREADY_DONE = "Already shrunk: see step 04";
+    private static readonly TimeSpan LAST_HOUR = TimeSpan.FromHours(1);
     private const int MORE = 50;
     private const uint COMPARE_SIZE = 900;
     private readonly AppServices _services;
@@ -23,9 +27,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _scan;
     private ChosenPhotos? _chosen;
     private IReadOnlyList<string> _paths = Array.Empty<string>();
-    private SavedRun? _saved;
+    private SavedRun? _run;
+    private Exception? _loadProblem;
     private bool _isClosing;
-    private bool _isOffline;
     private bool _toldHidden;
 
     /// <summary>Title and text for someone who may not be looking at the window.</summary>
@@ -61,7 +65,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _signIn?.Cancel();
         _scan?.Cancel();
         _stop?.Cancel();
-        if (_chosen != null && _saved == null) // an unfinished run needs it next time
+        if (_chosen != null && _run == null) // an unfinished run needs it next time
         {
             Task.Run(_chosen.CloseAsync).Wait(TimeSpan.FromSeconds(2));
         }
@@ -76,54 +80,67 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             await ConnectAsync(signIn: false);
             // Right after a restart the internet is often not there yet.
-            while (_services.LoadRun() != null && IsSignedIn == false && _services.Login.IsSignedIn && _isClosing == false)
+            while (_services.History.OpenRun() != null && IsSignedIn == false && _services.Login.IsSignedIn && _isClosing == false)
             {
                 (Error, ScanTitle) = ("", "Waiting for the internet to continue with your photos...");
-                await Task.Delay(_services.Waits?.Internet ?? TimeSpan.FromSeconds(15));
+                await Task.Delay(_services.RunOptions.Waits.Internet);
                 await ConnectAsync(signIn: false);
             }
         }
 
+        _ = Task.Run(() => _services.BackUp(now: false));
         await ResumeAsync();
+        Error = Error == "" ? _services.History.Problem ?? "" : Error;
     }
 
-    /// <summary>Goes on with a run that the end of the app, or of the connection to Google, interrupted.</summary>
+    /// <summary>Goes on with a run that the end of the app, a crash or an expired connection interrupted.</summary>
     private async Task ResumeAsync()
     {
-        if (_services.LoadRun() is not SavedRun run || IsRunning || IsScanning || HasFolder == false || (run.Uploads && IsSignedIn == false))
+        if (_services.History.OpenRun() is not SavedRun run || IsRunning || IsScanning || HasFolder == false || (run.Uploads && IsSignedIn == false))
         {
             return;
         }
 
-        ChosenPhotos? chosen = null;
-        bool loaded;
-        do
+        if (run.Uploads && run.Account != null && _account.Email != null && run.Account != _account.Email)
         {
-            loaded = await LoadAsync("Continuing where you left off...", async (progress, token) =>
+            Error = $"Your unfinished photos belong to {run.Account}. Connect that account to continue with them, or choose new photos.";
+            return;
+        }
+
+        _run = run;
+        ChosenPhotos? chosen = null;
+        while (await LoadAsync("Continuing where you left off...", async (progress, token) =>
             {
                 if (run.Session == null)
                 {
-                    return await Task.Run(() => PhotoSource.Open(run.Paths, WorkFolder, progress, token), token);
+                    return await Task.Run(() => PhotoSource.Open(run.Paths.Where(File.Exists), WorkFolder, progress, token), token);
                 }
 
-                chosen = await _services.Picker().ReopenAsync(run.Session, Path.Combine(WorkFolder, Guid.NewGuid().ToString("N")), progress, token);
+                chosen = await _services.Picker().ReopenAsync(run.Session, run.SessionEndsUtc, progress, token);
                 return chosen.Files;
-            });
-            if (loaded == false && _isOffline)
-            {
-                await Task.Delay(_services.Waits?.Internet ?? TimeSpan.FromSeconds(15));
-            }
-        }
-        while (loaded == false && _isOffline && _isClosing == false);
-
-        if (loaded == false)
+            }) == false)
         {
-            if (IsSignedIn || run.Uploads == false)
+            if (_isClosing || _loadProblem is GoogleLoginException)
             {
-                EndSavedRun(); // the photos can't be reached any more; the message says why
+                return;
             }
 
-            return;
+            if (_loadProblem is HttpRequestException or PhotosApiException { IsBusy: true })
+            {
+                await Task.Delay(_services.RunOptions.Waits.Internet);
+                continue;
+            }
+
+            if (_loadProblem is OperationCanceledException)
+            {
+                EndRun("Stopped");
+                return;
+            }
+
+            // Google closed the choice, or the files are gone. What was already on this PC can still be finished.
+            chosen = null;
+            await LoadAsync("Continuing where you left off...", (_, _) => Task.FromResult(FilesOf(run)));
+            break;
         }
 
         (_chosen, _paths) = (chosen, run.Paths);
@@ -132,21 +149,65 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ChooseQuality(quality);
         }
 
-        List<PhotoFile> files = _photos.Where(p => p.CanShrink && run.Pending.Contains(p.File.Key)).Select(p => p.File).ToList();
+        HashSet<string> pending = _services.History.Pending(run.Id).Select(p => p.Key).ToHashSet();
+        List<PhotoFile> files = _photos.Where(p => p.CanShrink && pending.Contains(p.File.Key)).Select(p => p.File).ToList();
+        (int total, int done) = _services.History.Progress(run.Id);
         if (files.Count == 0)
         {
-            EndSavedRun();
+            EndRun(pending.Count == 0 ? "Finished" : SOURCE_GONE);
+            ForgetPhotos();
             return;
         }
 
-        await RunAsync(files, run.AlbumId);
+        string left = files.Count == 1 ? "the last photo" : $"the other {Text.Photos(files.Count)}";
+        Resumed = $"Your last run was interrupted. {done:N0} of {Text.Photos(total)} {(done == 1 ? "is" : "are")} done, and no finished work was lost. Continuing with {left}.";
+        await RunAsync(files, run);
     }
 
-    private void EndSavedRun()
+    /// <summary>The unfinished photos of a run whose source is gone. Only those with a file on this PC can still be done.</summary>
+    private IReadOnlyList<PhotoFile> FilesOf(SavedRun run) => _services.History.Pending(run.Id).Where(p => File.Exists(p.CopyFile ?? p.OriginalFile)).Select(p => new PhotoFile(p.Name, "", p.Before, MediaKind.Photo)
     {
-        _saved = null;
-        _services.SaveRun(null);
+        Hash = p.Hash, Source = p.Source, Taken = p.Taken, LocationRemoved = p.LocationRemoved, Thumbnail = _services.History.Thumbnail(p.Id),
+        Fetch = (_, _) => throw new ChoiceEndedException(),
+    }).ToList();
+
+    /// <summary>What to do about photos that Google no longer gives; "" when none are left.</summary>
+    private string LeftText(SavedRun run)
+    {
+        (int count, DateTime? from, DateTime? to) = _services.History.Left(run.Id);
+        string Day(DateTime day) => day.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        string taken = from == null || to == null ? "" : from.Value.Date == to.Value.Date ? $", taken on {Day(from.Value)}" : $", taken between {Day(from.Value)} and {Day(to.Value)}";
+        return count == 0 ? ""
+            : run.Session == null ? $"{Text.Photos(count)} can't be found on this computer any more. Add {(count == 1 ? "it" : "them")} again to continue. Finished photos are skipped."
+            : $"Google closed access to the photos you chose. {Text.Photos(count)} {(count == 1 ? "is" : "are")} left{taken}. Choose them again to continue. Finished photos are skipped.";
+    }
+
+    /// <summary>They can't be opened any more, so the dashboard must not offer them.</summary>
+    private void ForgetPhotos()
+    {
+        _photos.Clear();
+        (CanContinue, ScanPercent, ScanTitle, ScanDetail) = (false, 0, "No photos yet", "");
+        ShowPhotos();
+        ShowTotals();
+    }
+
+    private void EndRun(string result)
+    {
+        if (_run is not SavedRun run)
+        {
+            return;
+        }
+
+        _run = null;
+        _services.History.EndRun(run.Id, result);
+        AppServices.Delete(run.WorkFolder);
         Desktop.OpenAfterRestart(false);
+        if (result == SOURCE_GONE)
+        {
+            Error = LeftText(run);
+        }
+
+        Task.Run(() => _services.BackUp(now: true));
     }
 
     // ---- The bar at the top
@@ -203,22 +264,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanChoose), nameof(CanConnect))] private bool _hasFolder;
     [ObservableProperty] private string _folderText;
 
-    private string WorkFolder => _temp ??= _services.NewWorkFolder();
+    private string WorkFolder => _temp ??= _services.NewWorkFolder("view");
 
     private void DeleteWork()
     {
-        try
-        {
-            if (_temp != null)
-            {
-                Directory.Delete(_temp, true);
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // A photo is still being read; the next start clears it.
-        }
-
+        AppServices.Delete(_temp);
         _temp = null;
     }
 
@@ -239,13 +289,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             _services.UseFolder(folder);
-            // Photos from a .zip were unpacked into the old folder.
+            // Work goes to the new folder from now on.
             if (_temp != null)
             {
-                _photos.Clear();
-                (CanContinue, CanRetry, ScanPercent, ScanTitle, ScanDetail) = (false, false, 0, "No photos yet", "");
-                ShowPhotos();
-                ShowTotals();
+                CanRetry = false;
+                ForgetPhotos();
                 DeleteWork();
             }
 
@@ -434,7 +482,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsChoosing = true;
         bool loaded = await LoadAsync("Waiting for you to choose photos in your browser...", async (progress, token) =>
         {
-            chosen = await _services.Picker().PickAsync(Path.Combine(WorkFolder, Guid.NewGuid().ToString("N")), () =>
+            chosen = await _services.Picker().PickAsync(() =>
             {
                 (IsChoosing, ScanTitle) = (false, "Reading the sizes of your photos...");
                 Returned?.Invoke();
@@ -467,7 +515,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        _isOffline = false;
+        _loadProblem = null;
         using CancellationTokenSource cancel = _scan = new();
         (IsScanning, CanContinue, Error, ScanPercent, ScanTitle, ScanDetail) = (true, false, "", 0, title, "");
         Progress<ScanProgress> progress = new(p =>
@@ -483,7 +531,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             IReadOnlyList<PhotoFile> files = await load(progress, cancel.Token);
             HashSet<string> finished = _services.History.Keys;
             _photos.Clear();
-            _photos.AddRange(files.Select(f => new PhotoTile(finished.Contains(f.Key) ? f with { NotYet = "Already shrunk: see step 04" } : f, ShowTotals)));
+            _photos.AddRange(files.Select(f => new PhotoTile(finished.Contains(f.Key) ? f with { NotYet = ALREADY_DONE } : f, ShowTotals)));
             int ready = _photos.Count(p => p.CanShrink);
             (ScanPercent, ScanTitle) = (100, $"{Text.Photos(ready)} ready");
             ScanDetail = _photos.Count > ready ? $"Can't be shrunk yet: {_photos.Count - ready:N0}" : Text.Bytes(files.Sum(f => f.Size));
@@ -497,7 +545,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException
             or GoogleLoginException or PhotosApiException or ChoiceEndedException or HttpRequestException)
         {
-            _isOffline = e is HttpRequestException or PhotosApiException { IsBusy: true };
+            _loadProblem = e is OperationCanceledException && cancel.IsCancellationRequested == false ? new HttpRequestException(e.Message) : e;
             if (e is GoogleLoginException)
             {
                 ShowAccount(false, GoogleAccount.Unknown);
@@ -689,7 +737,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         string copy = Path.Combine(WorkFolder, "compare.jpg");
         try
         {
-            PhotoFile file = tile.File.Fetch == null ? tile.File : await tile.File.Fetch(CancellationToken.None);
+            PhotoFile file = tile.File.Fetch == null ? tile.File : await tile.File.Fetch(Path.Combine(WorkFolder, "compare.original"), CancellationToken.None);
             if (file.NotYet != null)
             {
                 Error = $"{tile.Name}: {file.NotYet}";
@@ -758,7 +806,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Everything that failed or was stopped.</summary>
     [RelayCommand]
-    private Task Retry() => RunAsync(_tiles.Keys.Where(i => i.State is PhotoState.Failed or PhotoState.Stopped).Select(i => i.File).ToList(), _uploader?.AlbumId);
+    private Task Retry() => RunAsync(_tiles.Keys.Where(i => i.State is PhotoState.Failed or PhotoState.Stopped).Select(i => i.File).ToList(), albumId: _uploader?.AlbumId);
 
     [RelayCommand]
     private void Pause()
@@ -779,7 +827,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenCopies() => _services.Open(_copies);
 
-    private async Task RunAsync(IReadOnlyList<PhotoFile> files, string? albumId = null)
+    /// <param name="saved">The run to go on with; null for a new one.</param>
+    /// <param name="albumId">For a new run that belongs to an earlier one's album.</param>
+    private async Task RunAsync(IReadOnlyList<PhotoFile> files, SavedRun? saved = null, string? albumId = null)
     {
         if (files.Count == 0 || IsRunning)
         {
@@ -789,16 +839,39 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IsRunning = true;
         using CancellationTokenSource stop = _stop = new();
         await RefreshAccountAsync();
-        _uploads = IsSignedIn;
-        // Copies to upload are deleted after it, so they belong to the work; the others are the result.
-        _copies = _uploads ? Path.Combine(WorkFolder, "copies")
-            : Path.Combine(_services.CopiesFolder, DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture));
-        _uploader = _uploads ? _services.Uploader(_account, albumId) : null;
-        _saved = new SavedRun { Session = _chosen?.Session, Paths = _paths.ToList(), Uploads = _uploads, AlbumId = albumId, Quality = _quality.Preset.Name, Pending = files.Select(f => f.Key).ToHashSet() };
-        _services.SaveRun(_saved);
+        History history = _services.History;
+        BatchRunner runner;
+        try
+        {
+            if (saved == null)
+            {
+                Resumed = "";
+                AppServices.Delete(history.OpenRun()?.WorkFolder);
+                saved = history.StartRun(new SavedRun
+                {
+                    Session = _chosen?.Session, SessionEndsUtc = _chosen?.EndsUtc, Paths = _paths, Uploads = IsSignedIn, Account = IsSignedIn ? _account.Email : null, AlbumId = albumId, Quality = _quality.Preset.Name,
+                    Copies = Path.Combine(_services.CopiesFolder, DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture)), WorkFolder = _services.NewWorkFolder("run"),
+                }, files, _photos.Select(p => p.File).Where(f => f.NotYet is not (null or ALREADY_DONE) && f.Name.EndsWith(AppName.COPY_ENDING, StringComparison.OrdinalIgnoreCase) == false));
+            }
+
+            long id = saved.Id;
+            _uploads = saved.Uploads;
+            // Copies to upload are deleted after it, so they belong to the work; the others are the result.
+            string work = saved.WorkFolder ?? _services.NewWorkFolder("run");
+            _copies = _uploads ? work : saved.Copies!;
+            _uploader = _uploads ? _services.Uploader(_account, saved.AlbumId, album => history.SetAlbum(id, album)) : null;
+            runner = _runner = new BatchRunner(files, BatchSize, _quality.Preset, _copies, work, history, _uploader, _services.RunOptions with { KeepFolder = _services.Settings.KeepFolder });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SqliteException)
+        {
+            (IsRunning, _stop, Error) = (false, null, $"The run can't start: {e.Message}");
+            return;
+        }
+
+        _run = saved;
+        EndWarning = "";
         Desktop.OpenAfterRestart(true);
         Desktop.StayAwake(true);
-        BatchRunner runner = _runner = new BatchRunner(files, BatchSize, _quality.Preset, _copies, _services.History, _uploader, _services.Waits);
         runner.Waiting += reason => Dispatcher.UIThread.Post(() => ShowWaiting(runner, reason));
         _tiles = runner.Batches.SelectMany(b => b).ToDictionary(i => i, i => new RunTile(i));
         runner.Changed += item => Dispatcher.UIThread.Post(() => ShowItem(runner, item));
@@ -812,19 +885,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ShowRun();
         _clock.Restart();
         string title = "FINISHED", problem = "";
-        bool ended = true;
+        string? result = "Finished";
         try
         {
             await Task.Run(() => runner.RunAsync(stop.Token));
         }
         catch (OperationCanceledException)
         {
-            title = "STOPPED";
+            (title, result) = ("STOPPED", "Stopped");
         }
-        catch (Exception e) when (e is StorageFullException or ChoiceEndedException or GoogleLoginException or PhotosApiException or HttpRequestException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is SqliteException or StorageFullException or ChoiceEndedException or GoogleLoginException or PhotosApiException or HttpRequestException or IOException or UnauthorizedAccessException)
         {
             (title, problem) = ("STOPPED", e is GoogleLoginException ? "The connection to Google Photos has expired. Connect again in step 01, and the rest continues by itself." : e.Message);
-            ended = e is ChoiceEndedException;
+            result = e is ChoiceEndedException ? SOURCE_GONE : null; // null: goes on later
         }
 
         if (_isClosing)
@@ -834,9 +907,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // Changes reported by the last photos are still on their way here.
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-        if (ended)
+        if (result == "Finished" && history.Pending(saved.Id).Any(p => p.State != PhotoState.Failed))
         {
-            EndSavedRun();
+            (title, result) = ("STOPPED", SOURCE_GONE);
+        }
+
+        if (result != null)
+        {
+            EndRun(result);
+            problem = result == SOURCE_GONE ? LeftText(saved) : problem;
         }
 
         Desktop.StayAwake(false);
@@ -865,12 +944,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
-        if (Directory.Exists(_copies) && Directory.EnumerateFileSystemEntries(_copies).Any() == false)
+        if (_uploads == false && Directory.Exists(_copies) && Directory.EnumerateFileSystemEntries(_copies).Any() == false)
         {
             Directory.Delete(_copies);
         }
 
         CanRetry &= _uploads == false || IsSignedIn;
+        if (result == SOURCE_GONE)
+        {
+            CanRetry = false;
+            ForgetPhotos();
+        }
+
         ShowRun();
         ShowOriginals();
         ShowTotals();
@@ -914,7 +999,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             Notify?.Invoke("Your Google storage is full", $"Delete the finished originals in step 04 and empty the bin. {AppName.NAME} then continues by itself.");
         }
+        else if (reason is WaitReason.Disk or WaitReason.KeepFolder)
+        {
+            Notify?.Invoke($"{AppName.NAME} needs you", WaitText(reason));
+        }
     }
+
+    private string WaitText(WaitReason reason) => reason switch
+    {
+        WaitReason.Internet => "Continues by itself when the connection is back",
+        WaitReason.GoogleLimit => "Google's limit for now is reached. Continues by itself, at the latest tomorrow.",
+        WaitReason.Disk => $"{AppName.NAME} leaves {Text.Bytes(_services.RunOptions.LeaveFree)} free on every drive. Make some space, and it continues by itself.",
+        WaitReason.KeepFolder => $"Connect the drive with {_services.Settings.KeepFolder}, where your originals are kept. The run then continues by itself.",
+        _ => "Delete finished originals and empty the bin. The rest then continues by itself.",
+    };
 
     private void ShowRunTitle()
     {
@@ -924,6 +1022,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             WaitReason.Internet => "WAITING FOR THE INTERNET...",
             WaitReason.GoogleLimit => "WAITING FOR GOOGLE...",
             WaitReason.Storage => "GOOGLE STORAGE IS FULL",
+            WaitReason.Disk => "THIS COMPUTER IS FULL",
+            WaitReason.KeepFolder => "WAITING FOR YOUR DRIVE...",
             _ => "SHRINKING YOUR PHOTOS...",
         };
     }
@@ -969,6 +1069,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _ = _tiles[item].ShowPictureAsync();
         }
 
+        Task.Run(() => _services.BackUp(now: false));
         BatchTitle = $"CURRENT BATCH: {Text.Photos(Batch.Count).ToUpperInvariant()}" + (runner.Batches.Count > 1 ? $"  (BATCH {index + 1} OF {runner.Batches.Count})" : "");
         ShowRun();
     }
@@ -981,21 +1082,32 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _tiles[item].Refresh();
-        if (item.State == PhotoState.Confirmed)
-        {
-            _services.SaveThumbnail(item.File);
-        }
-
         if (item.IsFinished)
         {
-            // What failed is tried again after a restart.
-            if (_saved != null && item.State is not (PhotoState.Failed or PhotoState.Stopped) && _saved.Pending.Remove(item.File.Key))
-            {
-                _saved.AlbumId = _uploader?.AlbumId;
-                _services.SaveRun(_saved);
-            }
-
             ShowRun();
+        }
+    }
+
+    /// <summary>Another message than an error: how the last run ended, and what goes on now.</summary>
+    [ObservableProperty] private string _resumed = "";
+    [ObservableProperty] private string _endWarning = "";
+
+    [RelayCommand]
+    private void ClearResumed() => Resumed = "";
+
+    /// <summary>Tells in time when Google closes the choice before everything is downloaded.</summary>
+    private void WarnAboutEnd(int waiting, double worked, double left)
+    {
+        if (IsRunning == false || EndWarning != "" || waiting == 0 || _chosen?.EndsUtc is not DateTime ends)
+        {
+            return;
+        }
+
+        TimeSpan needed = worked > 0 ? _clock.Elapsed * (left / worked) : TimeSpan.Zero, remaining = ends - DateTime.UtcNow;
+        if (needed > remaining || (_wait != WaitReason.None && remaining < LAST_HOUR))
+        {
+            EndWarning = $"Google keeps your choice open until {ends.ToLocalTime().ToString("d MMM, HH:mm", System.Globalization.CultureInfo.InvariantCulture)}. Some photos may not be done by then. {AppName.NAME} tells you, and you can choose those again.";
+            Notify?.Invoke("Keep this computer on", EndWarning);
         }
     }
 
@@ -1012,13 +1124,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SavedText = Text.Bytes(before - after);
         SavedDetail = _uploads ? "Freed once you delete the originals in step 04" : $"{Text.Bytes(before)} → {Text.Bytes(after)}";
         double left = items.Where(i => i.IsFinished == false).Sum(i => (double)i.File.Size), worked = done.Sum(i => (double)i.File.Size);
+        WarnAboutEnd(items.Count(i => i.State == PhotoState.Waiting), worked, left);
         TimeText = IsRunning && _wait != WaitReason.None
-            ? _wait switch
-            {
-                WaitReason.Internet => "Continues by itself when the connection is back",
-                WaitReason.GoogleLimit => "Google's limit for now is reached. Continues by itself, at the latest tomorrow.",
-                _ => "Delete finished originals and empty the bin. The rest then continues by itself.",
-            }
+            ? WaitText(_wait)
             : IsRunning
             ? worked == 0 ? "Estimating the time..." : "Estimated time remaining: " + Text.Duration(_clock.Elapsed * (left / worked))
             : $"{shrunk.Count:N0} shrunk" + (alone > 0 ? $", {alone:N0} left alone" : "") + (failed > 0 ? $", {failed:N0} failed" : "");
@@ -1027,22 +1135,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // ---- 04 Reclaim storage
 
     public ObservableCollection<OriginalRow> Originals { get; } = new();
-    public ObservableCollection<OriginalRow> Finished { get; } = new();
     [ObservableProperty] private bool _hasOriginals;
     [ObservableProperty] private bool _originalsHaveLocation;
     [ObservableProperty] private string _reclaimText = "0 MB";
     [ObservableProperty] private string _reclaimDetail = "";
     [ObservableProperty] private double _reclaimPercent;
     [ObservableProperty] private string _reclaimCount = "";
-    [ObservableProperty] private bool _isHistoryOpen;
-    [ObservableProperty] private string _historyText = "";
 
     private void ShowOriginals()
     {
         Originals.Clear();
-        foreach (FinishedPhoto photo in _services.History.Photos.Where(p => p.OriginalDeleted == false).OrderByDescending(p => p.Before))
+        foreach (PhotoRecord photo in _services.History.Photos.Where(p => p.OriginalDeleted == false).OrderByDescending(p => p.Before))
         {
-            Originals.Add(new OriginalRow(photo, () => Text.Picture(_services.LoadThumbnail(photo.Hash)), OnOriginalTicked));
+            Originals.Add(new OriginalRow(photo, () => Text.Picture(_services.History.Thumbnail(photo.Id)), OnOriginalTicked));
         }
 
         HasOriginals = Originals.Count > 0;
@@ -1070,9 +1175,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void FindOriginal(OriginalRow row) => _services.Open("https://photos.google.com/search/" + Uri.EscapeDataString(row.Name));
 
     [RelayCommand]
-    private void OpenCopy(OriginalRow row)
+    private void OpenCopy(OriginalRow row) => OpenLink(row.Photo.CopyLink);
+
+    private void OpenLink(string? address)
     {
-        if (Uri.TryCreate(row.Photo.CopyLink, UriKind.Absolute, out Uri? link) && link.Scheme == Uri.UriSchemeHttps)
+        if (Uri.TryCreate(address, UriKind.Absolute, out Uri? link) && link.Scheme == Uri.UriSchemeHttps)
         {
             _services.Open(link.AbsoluteUri);
         }
@@ -1080,24 +1187,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void OpenBin() => _services.Open("https://photos.google.com/trash");
-
-    [RelayCommand]
-    private void OpenHistory()
-    {
-        Finished.Clear();
-        foreach (FinishedPhoto photo in _services.History.Photos.OrderByDescending(p => p.FinishedUtc))
-        {
-            Finished.Add(new OriginalRow(photo, () => null, _ => { }));
-        }
-
-        long before = Finished.Sum(f => f.Photo.Before), after = Finished.Sum(f => f.Photo.After);
-        HistoryText = Finished.Count == 0 ? "Nothing yet. Photos appear here once Google Photos has confirmed their copy."
-            : $"{Text.Photos(Finished.Count)}: {Text.Bytes(before)} → {Text.Bytes(after)}";
-        IsHistoryOpen = true;
-    }
-
-    [RelayCommand]
-    private void CloseHistory() => IsHistoryOpen = false;
 
     /// <summary>Hides what has been deleted, and starts over.</summary>
     [RelayCommand]
@@ -1113,9 +1202,41 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public string EngineText => PowerToys.Find() is string path ? $"PowerToys found: {path}" : $"PowerToys Image Resizer was not found. {AppName.NAME} uses its own compressor.";
 
+    [ObservableProperty] private string _keepText = "";
+    [ObservableProperty] private bool _keepsOriginals;
+
     [RelayCommand]
-    private void OpenSettings() => IsSettingsOpen = true;
+    private void OpenSettings()
+    {
+        ShowKeep();
+        IsSettingsOpen = true;
+    }
 
     [RelayCommand]
     private void CloseSettings() => IsSettingsOpen = false;
+
+    [RelayCommand]
+    private void StopKeeping() => KeepOriginals(null);
+
+    /// <summary>Photos that are already being worked on still follow the earlier choice.</summary>
+    internal void KeepOriginals(string? folder)
+    {
+        try
+        {
+            _services.KeepOriginals(folder);
+            ShowKeep();
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            KeepText = e is InvalidDataException ? e.Message : $"This folder can't be used: {e.Message}";
+        }
+    }
+
+    private void ShowKeep()
+    {
+        KeepsOriginals = _services.Settings.KeepFolder != null;
+        KeepText = _services.Settings.KeepFolder is string folder
+            ? $"On, in {folder}" + (Disk.Free(folder) is long free ? $" ({Text.Bytes(free)} free)" : "") + (IsRunning ? ". A run that has started keeps its earlier setting." : "")
+            : "Off";
+    }
 }

@@ -176,7 +176,7 @@ public sealed partial class OriginalRow : ObservableObject
     private readonly Action<OriginalRow> _changed;
     private readonly Lazy<Bitmap?> _thumbnail;
 
-    internal OriginalRow(FinishedPhoto photo, Func<Bitmap?> thumbnail, Action<OriginalRow> changed)
+    internal OriginalRow(PhotoRecord photo, Func<Bitmap?> thumbnail, Action<OriginalRow> changed)
     {
         Photo = photo;
         _thumbnail = new Lazy<Bitmap?>(thumbnail);
@@ -184,17 +184,15 @@ public sealed partial class OriginalRow : ObservableObject
         _isDeleted = photo.OriginalDeleted;
     }
 
-    internal FinishedPhoto Photo { get; }
+    internal PhotoRecord Photo { get; }
     public Bitmap? Thumbnail => _thumbnail.Value;
     public string Name => Photo.Name;
     public string TakenText => Photo.Taken is DateTime taken ? "Taken " + taken.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture) : "No date in the photo";
-    public string SizeText => $"{Text.Bytes(Photo.Before)} → {Text.Bytes(Photo.After)}";
+    public string SizeText => $"{Text.Bytes(Photo.Before)} → {Text.Bytes(Photo.After ?? 0)}";
     public string SavingText => "Frees " + Text.Bytes(Photo.Before);
-    public string FinishedText => Photo.FinishedUtc.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture);
-    public string StateText => IsDeleted ? "Original deleted" : "Original still in Google Photos";
     public bool LocationRemoved => Photo.LocationRemoved;
     public bool HasCopy => Photo.CopyLink != null;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(StateText))] private bool _isDeleted;
+    [ObservableProperty] private bool _isDeleted;
 
     partial void OnIsDeletedChanged(bool value) => _changed(this);
 }

@@ -17,20 +17,21 @@ namespace Blaze.Google
 
         private readonly GoogleApi _api;
         private readonly string _session;
-        private readonly string _folder;
         private readonly SemaphoreSlim _gate = new(1);
         private Dictionary<string, string> _links = new();
         private DateTime _linksUtc;
-        private int _downloads;
 
-        public ChosenPhotos(GoogleApi api, string session, string folder)
+        public ChosenPhotos(GoogleApi api, string session, DateTime? endsUtc)
         {
             _api = api;
             _session = session;
-            _folder = folder;
+            EndsUtc = endsUtc;
         }
 
         public string Session => _session;
+
+        /// <summary>When Google closes access to these photos; null when it doesn't say.</summary>
+        public DateTime? EndsUtc { get; }
 
         /// <summary>Largest first; videos, whose size Google doesn't tell, at the end.</summary>
         public IReadOnlyList<PhotoFile> Files { get; private set; } = Array.Empty<PhotoFile>();
@@ -90,13 +91,17 @@ namespace Blaze.Google
             return new PhotoFile(name, "", size, video ? MediaKind.Video : MediaKind.Photo)
             {
                 Source = "google:" + id,
+                Taken = DateTime.TryParse(Json(item["createTime"]), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out DateTime taken) ? taken : null,
                 LocationRemoved = true,
                 NotYet = notYet,
                 Estimates = notYet == null ? QualityPreset.All.Select(p => PhotoShrinker.RoughEstimate(size, pixels, p)).ToList() : Array.Empty<long>(),
-                Fetch = token => FetchAsync(id, token),
+                Fetch = (path, token) => FetchAsync(id, path, token),
                 FetchThumbnail = token => ThumbnailAsync(id, token),
             };
         }
+
+        /// <summary>Json.NET reads times as dates of its own accord.</summary>
+        internal static string? Json(JToken? time) => time?.Type == JTokenType.Date ? ((DateTime)time).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) : (string?)time;
 
         /// <summary>How large the download is, without downloading it. Null when Google doesn't tell.</summary>
         private async Task<long?> SizeAsync(string link, CancellationToken cancellationToken)
@@ -119,10 +124,8 @@ namespace Blaze.Google
             return null;
         }
 
-        private async Task<PhotoFile> FetchAsync(string id, CancellationToken cancellationToken)
+        private async Task<PhotoFile> FetchAsync(string id, string path, CancellationToken cancellationToken)
         {
-            Directory.CreateDirectory(_folder);
-            string path = Path.Combine(_folder, Interlocked.Increment(ref _downloads).ToString(CultureInfo.InvariantCulture));
             using (HttpResponseMessage response = await GetAsync(id, "=d", cancellationToken))
             {
                 if (response.IsSuccessStatusCode == false)
@@ -130,12 +133,14 @@ namespace Blaze.Google
                     throw new PhotosApiException($"Google did not deliver this photo ({(int)response.StatusCode})");
                 }
 
-                await using FileStream file = File.Create(path);
+                await using FileStream file = File.Create(path + ".part");
                 await response.Content.CopyToAsync(file, cancellationToken);
                 if (response.Content.Headers.ContentLength is long length && length != file.Length)
                 {
                     throw new PhotosApiException("The photo did not arrive completely");
                 }
+
+                file.Flush(flushToDisk: true);
             }
 
             // Google doesn't say which photos have a clip (Live Photo, motion photo), and leaves it out of the download.
@@ -147,6 +152,7 @@ namespace Blaze.Google
 
             bool hasClip = clip.IsSuccessStatusCode && clip.Content.Headers.ContentType?.MediaType?.StartsWith("video/", StringComparison.OrdinalIgnoreCase) == true;
             PhotoFile original = Files.First(f => f.Source == "google:" + id);
+            File.Move(path + ".part", path, true);
             return await Task.Run(() => PhotoSource.ReadDownloaded(original, path, hasClip), cancellationToken);
         }
 

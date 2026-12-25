@@ -44,11 +44,13 @@ namespace Blaze.Google
         private readonly PhotosApi _api;
         private readonly string _album;
         private readonly Func<CancellationToken, Task<GoogleAccount>> _account;
+        private readonly Action<string> _albumCreated;
 
         /// <param name="albumId">The album of an interrupted run, to go on with; null for a new one.</param>
-        public AlbumUploader(PhotosApi api, string album, string? albumId, GoogleAccount account, Func<CancellationToken, Task<GoogleAccount>> refresh)
+        public AlbumUploader(PhotosApi api, string album, string? albumId, Action<string> albumCreated, GoogleAccount account, Func<CancellationToken, Task<GoogleAccount>> refresh)
         {
             AlbumId = albumId;
+            _albumCreated = albumCreated;
             _account = refresh;
             _api = api;
             _album = album;
@@ -73,7 +75,12 @@ namespace Blaze.Google
 
         public async Task<UploadedPhoto> UploadAsync(string path, string fileName, uint width, uint height, IProgress<double> progress, CancellationToken cancellationToken)
         {
-            AlbumId ??= await _api.CreateAlbumAsync(_album, cancellationToken);
+            if (AlbumId == null)
+            {
+                AlbumId = await _api.CreateAlbumAsync(_album, cancellationToken);
+                _albumCreated(AlbumId);
+            }
+
             UploadedPhoto photo = await _api.UploadAsync(path, fileName, null, AlbumId, width, height, cancellationToken, progress);
             FreeBytes -= new FileInfo(path).Length;
             return photo;

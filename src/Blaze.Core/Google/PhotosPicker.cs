@@ -29,14 +29,13 @@ namespace Blaze.Google
             _openBrowser = openBrowser;
         }
 
-        /// <param name="folder">For the photos, while Blaze works on them.</param>
         /// <param name="chosen">Called once the person has pressed Done.</param>
-        public async Task<ChosenPhotos> PickAsync(string folder, Action chosen, IProgress<ScanProgress>? progress, CancellationToken cancellationToken)
+        public async Task<ChosenPhotos> PickAsync(Action chosen, IProgress<ScanProgress>? progress, CancellationToken cancellationToken)
         {
             JObject session = await _api.SendAsync(HttpMethod.Post, "sessions",
                 () => GoogleApi.Json(new JObject { ["pickingConfig"] = new JObject { ["maxItemCount"] = MAX_PHOTOS.ToString(CultureInfo.InvariantCulture) } }), cancellationToken);
             string id = Uri.EscapeDataString((string?)session["id"] ?? throw new PhotosApiException("Google Photos did not open its photo page."));
-            ChosenPhotos photos = new(_api, id, folder);
+            ChosenPhotos photos = new(_api, id, null);
             try
             {
                 string page = (string?)session["pickerUri"] ?? "";
@@ -46,7 +45,8 @@ namespace Blaze.Google
                 }
 
                 _openBrowser(page);
-                await WaitAsync(id, session, cancellationToken);
+                session = await WaitAsync(id, session, cancellationToken);
+                photos = new ChosenPhotos(_api, id, Time(session["expireTime"]));
                 chosen();
                 await photos.LoadAsync(progress, cancellationToken);
                 return photos;
@@ -59,9 +59,9 @@ namespace Blaze.Google
         }
 
         /// <summary>Goes on with a choice made earlier, as long as Google still has it.</summary>
-        public async Task<ChosenPhotos> ReopenAsync(string session, string folder, IProgress<ScanProgress>? progress, CancellationToken cancellationToken)
+        public async Task<ChosenPhotos> ReopenAsync(string session, DateTime? endsUtc, IProgress<ScanProgress>? progress, CancellationToken cancellationToken)
         {
-            ChosenPhotos photos = new(_api, session, folder);
+            ChosenPhotos photos = new(_api, session, endsUtc);
             try
             {
                 await photos.LoadAsync(progress, cancellationToken);
@@ -74,7 +74,7 @@ namespace Blaze.Google
             return photos;
         }
 
-        private async Task WaitAsync(string id, JObject session, CancellationToken cancellationToken)
+        private async Task<JObject> WaitAsync(string id, JObject session, CancellationToken cancellationToken)
         {
             DateTime? endUtc = null;
             while ((bool?)session["mediaItemsSet"] != true)
@@ -89,7 +89,12 @@ namespace Blaze.Google
                 await Task.Delay(Duration(polling?["pollInterval"]) ?? TimeSpan.FromSeconds(5), cancellationToken);
                 session = await _api.SendAsync(HttpMethod.Get, "sessions/" + id, null, cancellationToken);
             }
+
+            return session;
         }
+
+        private static DateTime? Time(JToken? token) =>
+            DateTime.TryParse(ChosenPhotos.Json(token), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out DateTime time) ? time : null;
 
         /// <summary>Google writes durations as "3.5s".</summary>
         private static TimeSpan? Duration(JToken? token) =>

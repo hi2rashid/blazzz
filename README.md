@@ -21,13 +21,21 @@ Without connecting, the smaller copies stay in the `Copies` folder inside your w
 - You can close the window. The run goes on next to the clock and tells you when it is done or needs you.
 - Without internet, or when Google allows no more for now, it waits and continues by itself.
 - When your Google storage is full, it tells you. Delete finished originals and empty the bin, and it continues.
-- After a restart, Blazzz opens when you log in to Windows and continues where it was.
+- After a restart or a crash, Blazzz opens when you log in to Windows and continues with the step that was interrupted. Files that are complete are used again, and nothing is uploaded twice.
+- After a long break, Google may have closed access to the photos you chose. Blazzz then finishes what is already on the computer and asks you to choose the rest again. Finished photos are skipped.
+- Only a few photos are on the computer at any time, and at least 2 GB stays free. When there is less, Blazzz waits until you make space.
 - Windows does not fall asleep by itself while photos are being shrunk. Nothing runs while the PC sleeps or is off, for example with the lid closed.
 - Stop ends the run for good. Quit, in the menu next to the clock, continues it next time.
 
+## History
+
+Every photo stays in the history for good: its sizes, what was lost, why it was skipped or failed, and every step with its time. Open it with **History** at the top, and save it as a list for Excel.
+
+It is a SQLite database, `history.db` in `%LOCALAPPDATA%\Blazzz`, with a daily copy in the `Backup` folder of your work folder. It has a small preview of each photo, not the photo itself. To keep the full originals, pick a folder under Settings, **Keep my originals**.
+
 ## Privacy
 
-Photos go only between your computer and your own Google Photos. There is no server, no tracking and no advertising. The program talks to Google's sign-in, Photos and Drive addresses and to nothing else. Downloaded photos are removed from the work folder once they are shrunk, and copies once Google Photos has confirmed them. The history, small previews and the encrypted connection to Google stay in `%LOCALAPPDATA%\Blazzz`. So does the list of photos still to do, until a run has ended.
+Photos go only between your computer and your own Google Photos. There is no server, no tracking and no advertising. The program talks to Google's sign-in, Photos and Drive addresses and to nothing else. Downloaded photos are removed from the work folder once they are shrunk, and copies once Google Photos has confirmed them. The history, small previews and the encrypted connection to Google stay in `%LOCALAPPDATA%\Blazzz`.
 
 ## What to know
 
@@ -65,7 +73,8 @@ dotnet test Blaze.sln                # run the tests
 - `src/Blaze.Core`: photos, compression, batches, Google
 - `src/Blaze.App`: the window (Avalonia)
 - `tests/Blaze.Tests`: tests with generated photos and a stand-in for Google
+- `tests/Blaze.Crash`: a small program that the tests kill at every step of a run
 
 ## Credits
 
-Parts of the photo code come from [GooglePhotosAutoCompressor](https://github.com/Reyfen/GooglePhotosAutoCompressor) (MIT). Icons are [Material Design Icons](https://pictogrammers.com) (Apache 2.0). Their licences are in `third-party`.
+Parts of the photo code come from [GooglePhotosAutoCompressor](https://github.com/Reyfen/GooglePhotosAutoCompressor) (MIT). Icons are [Material Design Icons](https://pictogrammers.com) (Apache 2.0). Their licences are in `third-party`. The history uses [SQLite](https://www.sqlite.org) (public domain).
