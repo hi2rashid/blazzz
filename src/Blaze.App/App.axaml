@@ -1,0 +1,48 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Blaze.App.App" RequestedThemeVariant="Dark">
+  <!-- Colours of the Blaze style guide. The full look comes with milestone 3. -->
+  <Application.Resources>
+    <SolidColorBrush x:Key="Canvas">#14171C</SolidColorBrush>
+    <SolidColorBrush x:Key="Panel">#1E222A</SolidColorBrush>
+    <SolidColorBrush x:Key="Well">#0F1216</SolidColorBrush>
+    <SolidColorBrush x:Key="Trim">#2E3440</SolidColorBrush>
+    <SolidColorBrush x:Key="Accent">#FF6A00</SolidColorBrush>
+    <SolidColorBrush x:Key="Ink">#F1F5F9</SolidColorBrush>
+    <SolidColorBrush x:Key="Muted">#94A3B8</SolidColorBrush>
+    <SolidColorBrush x:Key="Good">#10B981</SolidColorBrush>
+    <SolidColorBrush x:Key="Warn">#F59E0B</SolidColorBrush>
+    <Color x:Key="SystemAccentColor">#FF6A00</Color>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="TextBlock"><Setter Property="Foreground" Value="{StaticResource Ink}" /></Style>
+    <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="{StaticResource Muted}" /><Setter Property="FontSize" Value="12.5" /></Style>
+    <Style Selector="TextBlock.head">
+      <Setter Property="Foreground" Value="#CBD5E1" /><Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="FontSize" Value="13" /><Setter Property="LetterSpacing" Value="0.8" />
+    </Style>
+    <Style Selector="TextBlock.metric">
+      <Setter Property="Foreground" Value="{StaticResource Accent}" /><Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="FontSize" Value="26" /><Setter Property="FontFeatures" Value="+tnum" />
+    </Style>
+    <Style Selector="Border.panel">
+      <Setter Property="Background" Value="{StaticResource Panel}" /><Setter Property="BorderBrush" Value="{StaticResource Trim}" />
+      <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="8" /><Setter Property="Padding" Value="14" />
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="Background" Value="#262B35" /><Setter Property="Foreground" Value="#E2E8F0" />
+      <Setter Property="BorderBrush" Value="#3D4554" /><Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" /><Setter Property="Padding" Value="14,8" />
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Foreground" Value="White" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="BorderBrush" Value="#FF8A3D" />
+      <Setter Property="Background">
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Color="#FF6B00" Offset="0" /><GradientStop Color="#E64A00" Offset="1" /></LinearGradientBrush>
+      </Setter>
+    </Style>
+    <Style Selector="ProgressBar">
+      <Setter Property="Foreground" Value="{StaticResource Accent}" /><Setter Property="Background" Value="#0D1014" />
+      <Setter Property="Height" Value="8" /><Setter Property="MinHeight" Value="8" /><Setter Property="CornerRadius" Value="4" />
+    </Style>
+  </Application.Styles>
+</Application>
