@@ -1,0 +1,10 @@
+<Project>
+  <!-- The photo encoder (see native/jpegli) goes next to every program that shrinks photos. -->
+  <PropertyGroup>
+    <JpegliFile Condition="$(RuntimeIdentifier.StartsWith('win')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">win-x64/blazzz_jpegli.dll</JpegliFile>
+    <JpegliFile Condition="'$(JpegliFile)' == ''">linux-x64/blazzz_jpegli.so</JpegliFile>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OutputType)' != 'Library' or '$(IsTestProject)' == 'true'">
+    <None Include="$(MSBuildThisFileDirectory)native/jpegli/$(JpegliFile)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+</Project>

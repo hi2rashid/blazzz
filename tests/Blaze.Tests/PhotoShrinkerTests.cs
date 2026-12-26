@@ -5,7 +5,6 @@ using ImageMagick;
 namespace Blaze.Tests
 {
     /// <summary>Nothing around the picture may be lost, whatever program made the picture smaller.</summary>
-    [Collection("PowerToys")]
     public sealed class PhotoShrinkerTests : IDisposable
     {
         private readonly string _dir = Directory.CreateTempSubdirectory("blaze-shrink-").FullName;
@@ -14,12 +13,10 @@ namespace Blaze.Tests
         public PhotoShrinkerTests()
         {
             OutDir = Directory.CreateDirectory(Path.Combine(_dir, "out")).FullName;
-            PowerToys.OverridePath = "";
         }
 
         public void Dispose()
         {
-            PowerToys.OverridePath = null;
             Directory.Delete(_dir, true);
         }
 
@@ -158,61 +155,55 @@ namespace Blaze.Tests
             Assert.Null(JpegContainer.WhatIsLost(original, original));
         }
 
-        /// <summary>A stand-in for the PowerToys program: strips all metadata and records its arguments.</summary>
-        private void UseFakePowerToys(string body)
+        /// <summary>How coarsely colour is stored in the copy, next to the original.</summary>
+        [Theory]
+        [InlineData("2x2")]
+        [InlineData("2x1")]
+        [InlineData("1x1")]
+        public void Colour_is_stored_as_finely_as_in_the_original_and_looks_the_same(string sampling)
         {
-            string exe = Path.Combine(_dir, "fake-powertoys");
-            File.WriteAllText(exe, "#!/bin/bash\n" + body);
-#pragma warning disable CA1416 // not used on Windows
-            File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-#pragma warning restore CA1416
-            PowerToys.OverridePath = exe;
-        }
-
-        [Fact]
-        public void Metadata_dropped_by_powertoys_is_put_back()
-        {
-            if (OperatingSystem.IsWindows())
+            string original = Path.Combine(_dir, "a.jpg"), copy = Path.Combine(OutDir, "a.jpg");
+            using (MagickImage image = new("plasma:tomato-steelblue", new MagickReadSettings { Width = 1201, Height = 801 }))
             {
-                return; // the stand-in is a shell script
+                image.AddNoise(NoiseType.Gaussian, 0.2);
+                image.Quality = 98;
+                image.Settings.SetDefine(MagickFormat.Jpeg, "sampling-factor", sampling + ",1x1,1x1");
+                image.Write(original, MagickFormat.Jpeg);
             }
-
-            string resized = Path.Combine(_dir, "resized.jpg");
-            using (MagickImage image = new(MagickColors.SkyBlue, 4472, 3577))
-            {
-                image.Write(resized, MagickFormat.Jpeg);
-            }
-
-            UseFakePowerToys($"printf '%s\\n' \"$@\" > '{_dir}/args'\nwhile [ $# -gt 1 ]; do [ \"$1\" = --destination ] && out=\"$2\"; shift; done\ncp '{resized}' \"$out/photo.jpg\"\n");
-            string original = MakePhoto("big.jpg", 5000, 4000, hdr: true), copy = Path.Combine(OutDir, "big.jpg");
-            byte[] before = File.ReadAllBytes(original);
 
             ShrinkResult result = PhotoShrinker.Shrink(original, copy, QualityPreset.Balanced);
 
-            Assert.Equal((ShrinkStatus.Shrunk, "PowerToys"), (result.Status, result.Note));
-
-            Assert.Null(JpegContainer.WhatIsLost(original, copy));
-            Assert.Equal(before, File.ReadAllBytes(original));
-            string[] args = File.ReadAllLines(Path.Combine(_dir, "args"));
-            Assert.Equal("4472", args[Array.IndexOf(args, "--width") + 1]);
-            Assert.Equal("85", args[Array.IndexOf(args, "--quality") + 1]);
-            Assert.NotEqual(original, args[^1]); // a private copy
+            Assert.True(result.Status == ShrinkStatus.Shrunk, result.Note);
+            using MagickImage before = new(original), after = new(copy);
+            Assert.Equal(before.GetAttribute("jpeg:sampling-factor"), after.GetAttribute("jpeg:sampling-factor"));
+            Assert.True(before.Compare(after, ErrorMetric.RootMeanSquared) < 0.03);
         }
 
         [Fact]
-        public void A_failing_powertoys_counts_as_a_failure_and_leaves_nothing()
+        public void A_gray_photo_stays_gray()
         {
-            if (OperatingSystem.IsWindows())
+            string original = MakePhoto("gray.jpg", 1600, 1200, hdr: false, gray: true), copy = Path.Combine(OutDir, "gray.jpg");
+
+            ShrinkResult result = PhotoShrinker.Shrink(original, copy, QualityPreset.Optimal);
+
+            Assert.True(result.Status == ShrinkStatus.Shrunk, result.Note);
+            using MagickImage before = new(original), after = new(copy);
+            Assert.Equal(ColorSpace.Gray, after.ColorSpace);
+            Assert.True(before.Compare(after, ErrorMetric.RootMeanSquared) < 0.1);
+        }
+
+        [Fact]
+        public void A_photo_in_print_colours_is_left_alone()
+        {
+            string original = Path.Combine(_dir, "print.jpg");
+            using (MagickImage image = new(MagickColors.SkyBlue, 800, 600))
             {
-                return;
+                image.ColorSpace = ColorSpace.CMYK;
+                image.Quality = 100;
+                image.Write(original, MagickFormat.Jpeg);
             }
 
-            UseFakePowerToys("echo broken >&2\nexit 1\n");
-            string original = MakePhoto("big.jpg", 5000, 4000, hdr: false);
-
-            Assert.Equal(ShrinkStatus.Failed, PhotoShrinker.Shrink(original, Path.Combine(OutDir, "big.jpg"), QualityPreset.Balanced).Status);
-
-            Assert.True(File.Exists(original));
+            Assert.Equal(ShrinkStatus.LeftAlone, PhotoShrinker.Shrink(original, Path.Combine(OutDir, "print.jpg"), QualityPreset.Optimal).Status);
             Assert.Empty(Directory.GetFiles(OutDir));
         }
 

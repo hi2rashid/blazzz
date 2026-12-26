@@ -2,12 +2,12 @@ using ImageMagick;
 
 namespace Blaze
 {
-    /// <summary>One of the quality choices: the largest picture it keeps and the JPEG quality it saves with.</summary>
-    internal sealed record QualityPreset(string Name, string Description, double Megapixels, int JpegQuality)
+    /// <summary>One of the quality choices: the largest picture it keeps, and how far a copy may be from the original (see <see cref="Jpegli.Encode"/>).</summary>
+    internal sealed record QualityPreset(string Name, string Description, double Megapixels, double Distance)
     {
-        public static readonly QualityPreset Balanced = new("Balanced", "Up to 16 megapixels, quality 85", 16, 85);
-        public static readonly QualityPreset Optimal = new("Optimal", "Up to 12 megapixels, quality 80", 12, 80);
-        public static readonly QualityPreset Maximum = new("Maximum", "Up to 8 megapixels, quality 70", 8, 70);
+        public static readonly QualityPreset Balanced = new("Balanced", "Up to 16 megapixels, light compression", 16, 1.15);
+        public static readonly QualityPreset Optimal = new("Optimal", "Up to 12 megapixels, good quality", 12, 1.4);
+        public static readonly QualityPreset Maximum = new("Maximum", "Up to 8 megapixels, high compression", 8, 2.0);
         public static readonly IReadOnlyList<QualityPreset> All = new[] { Optimal, Maximum, Balanced };
     }
 
@@ -26,18 +26,20 @@ namespace Blaze
     }
 
     /// <summary>
-    /// Makes a smaller copy of a JPEG photo. PowerToys (when installed) or the built-in encoder makes the smaller
-    /// picture; every detail around it is taken from the original unchanged (see <see cref="JpegContainer"/>).
+    /// Makes a smaller copy of a JPEG photo. <see cref="Jpegli"/> makes the smaller picture; every detail around it is
+    /// taken from the original unchanged (see <see cref="JpegContainer"/>).
     /// </summary>
     internal static class PhotoShrinker
     {
         /// <summary>A copy must be at least this much smaller to be worth replacing the original.</summary>
         public const double MIN_SAVING = 0.10;
 
+        private const string SAMPLING = "jpeg:sampling-factor";
+
         /// <summary>From the size and the pixels alone, with what usual photos take at each quality.</summary>
         public static long RoughEstimate(long size, double pixels, QualityPreset preset)
         {
-            double bytesPerPixel = preset.JpegQuality switch { >= 85 => 0.31, >= 80 => 0.25, _ => 0.18 };
+            double bytesPerPixel = preset.Distance switch { <= 1.3 => 0.26, <= 1.8 => 0.21, _ => 0.15 };
             double after = Math.Min(pixels, preset.Megapixels * 1e6) * bytesPerPixel;
             return pixels <= 0 || after > size * (1 - MIN_SAVING) ? size : (long)after;
         }
@@ -55,30 +57,23 @@ namespace Blaze
                     return new ShrinkResult(ShrinkStatus.LeftAlone, before, before, "Only JPEG photos for now");
                 }
 
+                if (original.ColorSpace == ColorSpace.CMYK)
+                {
+                    return new ShrinkResult(ShrinkStatus.LeftAlone, before, before, "It is stored in print colours (CMYK)");
+                }
+
                 progress?.Report(20);
                 (uint width, uint height) = TargetSize(original.Width, original.Height, preset.Megapixels);
-                bool resize = width != original.Width;
-
-                // PowerToys ignores the JPEG quality when the size stays the same, so it only gets photos to resize.
-                bool powerToys = resize && PowerToys.Find() != null;
-                if (powerToys)
+                string? sampling = original.GetAttribute(SAMPLING);
+                using (IMagickImage<byte> smaller = original.Clone())
                 {
-                    if (PowerToys.Resize(inputPath, picturePath, width, height, preset.JpegQuality) is string problem)
-                    {
-                        return new ShrinkResult(ShrinkStatus.Failed, before, before, problem);
-                    }
-                }
-                else
-                {
-                    using IMagickImage<byte> smaller = original.Clone();
-                    if (resize)
+                    if (width != original.Width)
                     {
                         // Pixels are resized as stored; the original's rotation tag still applies.
                         smaller.Resize(new MagickGeometry(width, height) { IgnoreAspectRatio = true });
                     }
 
-                    smaller.Quality = (uint)preset.JpegQuality;
-                    smaller.Write(picturePath, MagickFormat.Jpeg);
+                    File.WriteAllBytes(picturePath, Jpegli.Encode(smaller, preset.Distance, sampling));
                 }
 
                 progress?.Report(70);
@@ -106,9 +101,9 @@ namespace Blaze
                 }
 
                 File.Move(partPath, outputPath, true);
-                return new ShrinkResult(ShrinkStatus.Shrunk, before, after, powerToys ? "PowerToys" : AppName.NAME + " compressor");
+                return new ShrinkResult(ShrinkStatus.Shrunk, before, after, "Jpegli");
             }
-            catch (Exception e) when (e is MagickException or InvalidDataException or IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is MagickException or InvalidDataException or IOException or UnauthorizedAccessException or DllNotFoundException)
             {
                 return new ShrinkResult(ShrinkStatus.Failed, before, before, e.Message.Split('\n')[0]);
             }
@@ -129,6 +124,7 @@ namespace Blaze
             (uint width, _) = TargetSize(photo.Width, photo.Height, preset.Megapixels);
             double scale = (double)width / photo.Width;
             uint w = Math.Min(PIECE, photo.Width), h = Math.Min(PIECE, photo.Height);
+            string? sampling = photo.GetAttribute(SAMPLING);
             long bytes = 0;
             for (uint i = 0; i < GRID; i++)
             {
@@ -141,8 +137,7 @@ namespace Blaze
                     piece.Resize(new MagickGeometry((uint)Math.Max(1, w * scale), (uint)Math.Max(1, h * scale)) { IgnoreAspectRatio = true });
                 }
 
-                piece.Quality = (uint)preset.JpegQuality;
-                bytes += piece.ToByteArray(MagickFormat.Jpeg).Length;
+                bytes += Jpegli.Encode(piece, preset.Distance, sampling).Length;
             }
 
             long estimate = (long)(bytes / (double)GRID * photo.Width * photo.Height / ((double)w * h));

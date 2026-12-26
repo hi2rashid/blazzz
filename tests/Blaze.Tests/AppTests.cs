@@ -18,9 +18,6 @@ namespace Blaze.Tests
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
     }
 
-    [CollectionDefinition("PowerToys", DisableParallelization = true)]
-    public class PowerToysCollection;
-
     /// <summary>A Google Photos library in memory. Nothing leaves this PC.</summary>
     internal sealed class FakeLibrary : HttpMessageHandler
     {
@@ -156,7 +153,6 @@ namespace Blaze.Tests
     }
 
     /// <summary>The whole app on generated photos and a stand-in for Google.</summary>
-    [Collection("PowerToys")]
     public sealed class AppTests : IDisposable
     {
         private readonly string _dir = Directory.CreateTempSubdirectory("blaze-app-").FullName;
@@ -297,11 +293,8 @@ namespace Blaze.Tests
             Assert.Equal((2, "1", false, ""), (model.Step, model.CountText, model.IsOnGooglePage, model.Error));
         }
 
-        public AppTests() => PowerToys.OverridePath = "";
-
         public void Dispose()
         {
-            PowerToys.OverridePath = null;
             foreach (AppServices services in _services)
             {
                 services.History.Dispose();

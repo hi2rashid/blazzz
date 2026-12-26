@@ -1357,7 +1357,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private bool _isSettingsOpen;
 
-    public string EngineText => PowerToys.Find() is string path ? $"PowerToys found: {path}" : $"PowerToys Image Resizer was not found. {AppName.NAME} uses its own compressor.";
+    public string EngineText => "Jpegli, a free and open compressor made by Google. The copies are normal JPEG photos that open everywhere.";
 
     [ObservableProperty] private string _keepText = "";
     [ObservableProperty] private bool _keepsOriginals;

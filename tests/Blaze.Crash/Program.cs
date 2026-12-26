@@ -6,7 +6,6 @@ using Blaze.Google;
 // Runs photos from <folder>/library into <folder>/google, a stand-in for Google Photos, and kills itself at the given
 // moment. Started again without one, it has to finish the run. See CrashTests.
 string root = args[0], moment = args.Length > 1 ? args[1] : "";
-PowerToys.OverridePath = "";
 using History history = new(Path.Combine(root, "history.db"));
 history.Writing = (state, written) => DieAt(state + (written ? "+" : "-"));
 
