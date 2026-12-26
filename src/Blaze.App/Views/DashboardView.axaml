@@ -23,7 +23,7 @@
           </ListBox>
         </Grid>
         <ItemsControl ItemsSource="{Binding Shown}" Margin="0,0,-12,0">
-          <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="5" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="5" VerticalAlignment="Top" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:PhotoTile">
               <Border Classes="card" Padding="8" Margin="0,0,12,12">

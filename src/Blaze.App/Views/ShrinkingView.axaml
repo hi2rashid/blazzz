@@ -53,7 +53,7 @@
     <TextBlock DockPanel.Dock="Top" Classes="head" Text="{Binding BatchTitle}" FontSize="17" Margin="28,24,28,12" />
     <ScrollViewer>
       <ItemsControl ItemsSource="{Binding Batch}" Margin="28,0,12,12">
-        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="5" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="5" VerticalAlignment="Top" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:RunTile">
             <Border Classes="card" Padding="9" Margin="0,0,16,16" ToolTip.Tip="{Binding Name}">

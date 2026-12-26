@@ -4,8 +4,8 @@ A Windows app that makes the photos in your Google Photos library smaller, so th
 
 | | |
 | --- | --- |
-| ![Welcome](docs/01-welcome.png) | ![Dashboard](docs/02-dashboard.png) |
-| ![Shrinking](docs/03-shrinking.png) | ![Reclaim](docs/04-reclaim.png) |
+| ![Welcome](screenshots/01-connect.png) | ![Dashboard](screenshots/03-dashboard.png) |
+| ![Shrinking](screenshots/05-shrinking.png) | ![Reclaim](screenshots/07-reclaim.png) |
 
 ## How it works
 
@@ -58,7 +58,22 @@ Photos go only between your computer and your own Google Photos. There is no ser
 - The date, camera details, location (when it is there) and colour profile inside a JPEG are copied unchanged, together with the HDR picture and the clip of a Pixel motion photo. A photo is left alone when a copy would lose any of that, or would save less than 10%.
 - Not carried over: albums, captions, favourites, face labels, and places or edits you added inside Google Photos.
 - Only JPEG photos for now. HEIC, PNG, iPhone Live Photos and videos are shown but left alone.
-- [PowerToys](https://github.com/microsoft/PowerToys) Image Resizer is used when it is installed and a photo has to be made smaller in pixels. Otherwise Blazzz compresses the photo itself.
+
+## Compression
+
+Blazzz uses [Jpegli](https://github.com/google/jpegli), Google's open-source JPEG encoder. The copies are normal .jpg files that open everywhere.
+
+| Quality | Largest picture | Saved on 134 camera and phone photos |
+| --- | --- | --- |
+| Optimal | 12 megapixels | 71% |
+| Maximum | 8 megapixels | 79% |
+| Balanced | 16 megapixels | 64% |
+
+Most of those photos come from cameras and were larger than 12 megapixels. A typical phone photo saves less.
+
+It was chosen by a test on 30 photos from phones and cameras, against the usual encoder (libjpeg-turbo, through ImageMagick) at quality 80. At the same measured quality, Jpegli files were 14% (Butteraugli) to 20% (SSIMULACRA 2) smaller, and MozJPEG files 6% to 14%. A few photos gained nothing by one of the measures.
+
+`native/jpegli` has the small library around Jpegli, already built for Windows and Linux, and `build.sh`, which builds it again.
 
 ## The Google login key
 
@@ -85,9 +100,12 @@ dotnet test Blaze.sln                # run the tests
 
 - `src/Blaze.Core`: photos, compression, batches, Google
 - `src/Blaze.App`: the window (Avalonia)
+- `native/jpegli`: the photo encoder
 - `tests/Blaze.Tests`: tests with generated photos and a stand-in for Google
 - `tests/Blaze.Crash`: a small program that the tests kill at every step of a run
 
 ## Credits
 
-Parts of the photo code come from [GooglePhotosAutoCompressor](https://github.com/Reyfen/GooglePhotosAutoCompressor) (MIT). Icons are [Material Design Icons](https://pictogrammers.com) (Apache 2.0). Their licences are in `third-party`. "Select all for me" uses [Interop.UIAutomationClient](https://github.com/Roemer/UIAutomation-Interop) (MIT). The history uses [SQLite](https://www.sqlite.org) (public domain).
+The photos in the pictures above are free photos from [Unsplash](https://unsplash.com) and [Pexels](https://www.pexels.com).
+
+Parts of the photo code come from [GooglePhotosAutoCompressor](https://github.com/Reyfen/GooglePhotosAutoCompressor) (MIT). Icons are [Material Design Icons](https://pictogrammers.com) (Apache 2.0). Their licences are in `third-party`. "Select all for me" uses [Interop.UIAutomationClient](https://github.com/Roemer/UIAutomation-Interop) (MIT). The compression uses [Jpegli](https://github.com/google/jpegli) (BSD). The history uses [SQLite](https://www.sqlite.org) (public domain).

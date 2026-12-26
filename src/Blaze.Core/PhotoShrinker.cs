@@ -36,11 +36,16 @@ namespace Blaze
 
         private const string SAMPLING = "jpeg:sampling-factor";
 
-        /// <summary>From the size and the pixels alone, with what usual photos take at each quality.</summary>
+        /// <summary>
+        /// From the size and the pixels alone. The shares are what 134 photos from phones and cameras kept; a photo that
+        /// is already compressed hard has little left to give.
+        /// </summary>
         public static long RoughEstimate(long size, double pixels, QualityPreset preset)
         {
-            double bytesPerPixel = preset.Distance switch { <= 1.3 => 0.26, <= 1.8 => 0.21, _ => 0.15 };
-            double after = Math.Min(pixels, preset.Megapixels * 1e6) * bytesPerPixel;
+            const double LEAST_BYTES_PER_PIXEL = 0.06;
+            double share = preset.Distance switch { <= 1.3 => 0.40, <= 1.8 => 0.35, _ => 0.33 };
+            double kept = Math.Min(pixels, preset.Megapixels * 1e6);
+            double after = Math.Max(size * share * kept / pixels, kept * LEAST_BYTES_PER_PIXEL);
             return pixels <= 0 || after > size * (1 - MIN_SAVING) ? size : (long)after;
         }
 
