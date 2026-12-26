@@ -200,6 +200,8 @@ public sealed partial class OriginalRow : ObservableObject
 public sealed record ComparisonView(string Title, string BeforeText, string AfterText, Bitmap Before, Bitmap After);
 
 /// <summary>A way to choose on Google's page, which apps can't choose on or fill in themselves.</summary>
+public sealed record GuideStep(int Number, string Text);
+
 public sealed partial class GuideOption : ObservableObject
 {
     internal GuideOption(string title, string about, string? example = null)

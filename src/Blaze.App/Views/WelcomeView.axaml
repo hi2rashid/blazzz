@@ -61,7 +61,6 @@
               <TextBlock Text="Connect once, then choose what to shrink" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center" />
               <!-- Google allows a text button without its icon: developers.google.com/photos/support/ux-guidelines -->
               <Button Classes="primary" Content="{Binding SignInText}" FontSize="16" Padding="22,12" HorizontalAlignment="Center" Command="{Binding SignInCommand}" IsEnabled="{Binding !IsSigningIn}" />
-              <Button Content="Cancel" HorizontalAlignment="Center" Command="{Binding CancelSignInCommand}" IsVisible="{Binding IsSigningIn}" />
             </StackPanel>
             <StackPanel Spacing="16" IsVisible="{Binding CanChoose}">
               <TextBlock Text="What do you want to shrink?" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center" />
@@ -79,14 +78,10 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
-              <TextBox Width="420" HorizontalAlignment="Center" Text="{Binding SearchText}" Watermark="{Binding Guide.Example}" IsVisible="{Binding Guide.HasSearch}" />
+              <TextBox Width="420" FontSize="16" HorizontalAlignment="Center" Text="{Binding SearchText}" Watermark="{Binding Guide.Example}" IsVisible="{Binding Guide.HasSearch}">
+                <TextBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding ChooseFromGoogleCommand}" /></TextBox.KeyBindings>
+              </TextBox>
               <Button Classes="primary" Content="Next: open Google Photos" FontSize="16" Padding="22,12" HorizontalAlignment="Center" Command="{Binding ChooseFromGoogleCommand}" />
-            </StackPanel>
-            <StackPanel Spacing="14" IsVisible="{Binding IsChoosing}">
-              <TextBlock Text="Now choose on the Google Photos page" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center" />
-              <TextBlock Text="{Binding GuideSteps}" FontSize="15.5" LineHeight="27" HorizontalAlignment="Center" />
-              <TextBlock Classes="muted" HorizontalAlignment="Center"><Run Text="Use the same Google account: " /><Run Text="{Binding Email}" /></TextBlock>
-              <Button Content="Cancel" HorizontalAlignment="Center" Command="{Binding CancelChoosingCommand}" />
             </StackPanel>
             <TextBlock Classes="muted" MaxWidth="560" TextWrapping="Wrap" TextAlignment="Center" FontSize="13" IsVisible="{Binding HasFolder}"
                        Text="Google removes the location from photos that apps receive, so the smaller copies won't have it. Your originals keep it until you delete them." />

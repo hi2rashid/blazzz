@@ -1,0 +1,37 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:Blaze.App" x:Class="Blaze.App.Views.GooglePageView" x:DataType="vm:MainViewModel">
+  <Grid ColumnDefinitions="330,*" Background="{StaticResource Canvas}">
+    <Border Background="{StaticResource Header}" BorderBrush="#4A5462" BorderThickness="0,0,1,0" Padding="24,26">
+      <DockPanel>
+        <Button DockPanel.Dock="Bottom" Content="Cancel" FontSize="15" Padding="17,10" Command="{Binding CancelGooglePageCommand}" />
+        <StackPanel Spacing="20">
+          <TextBlock Text="{Binding GooglePageTitle}" FontSize="21" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <ItemsControl ItemsSource="{Binding GuideSteps}">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="16" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:GuideStep">
+                <Grid ColumnDefinitions="Auto,*">
+                  <Border Width="26" Height="26" CornerRadius="13" Background="{StaticResource Orange}" VerticalAlignment="Top" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding Number}" FontWeight="Bold" Foreground="#14181D" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="15.5" LineHeight="22" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <StackPanel IsVisible="{Binding IsChoosing}" Spacing="12">
+            <Button Content="Copy the name again" Command="{Binding CopySearchCommand}" IsVisible="{Binding HasCopied}" />
+            <TextBlock Classes="muted" TextWrapping="Wrap"><Run Text="Use the same Google account: " /><Run Text="{Binding Email}" /></TextBlock>
+          </StackPanel>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <!-- Google's page lies over this -->
+    <Border x:Name="PageArea" Grid.Column="1" Background="{StaticResource Well}">
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="16" MaxWidth="460">
+        <TextBlock Text="Google's page opens here, or in your browser" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
+        <TextBlock Classes="muted" TextWrapping="Wrap" TextAlignment="Center" Text="Finished there? Then wait a few seconds, and Blazzz goes on by itself." />
+        <Button Content="I don't see the page: open it again" HorizontalAlignment="Center" Command="{Binding ShowGooglePageCommand}" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

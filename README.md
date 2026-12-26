@@ -27,6 +27,10 @@ Without connecting, the smaller copies stay in the `Copies` folder inside your w
 - Windows does not fall asleep by itself while photos are being shrunk. Nothing runs while the PC sleeps or is off, for example with the lid closed.
 - Stop ends the run for good. Quit, in the menu next to the clock, continues it next time.
 
+## Google's pages
+
+Google refuses its login in a browser that is built into an app. Blazzz therefore opens Google's pages in a small window of the default browser, laid over its own window with the steps beside it (Chrome, Edge, Brave and Vivaldi). Other browsers open a normal tab.
+
 ## History
 
 Every photo stays in the history for good: its sizes, what was lost, why it was skipped or failed, and every step with its time. Open it with **History** at the top, and save it as a list for Excel.

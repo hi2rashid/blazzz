@@ -74,6 +74,7 @@
         <v:ReclaimView IsVisible="{Binding IsReclaim}" />
       </Panel>
     </DockPanel>
+    <v:GooglePageView x:Name="GooglePage" Margin="0,36,0,0" IsVisible="{Binding IsOnGooglePage}" />
     <v:Dialogs Margin="0,36,0,0" />
   </Panel>
 </Window>

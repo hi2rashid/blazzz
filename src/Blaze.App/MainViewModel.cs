@@ -308,7 +308,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // ---- 01 Welcome: the account
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanChoose), nameof(CanConnect))] private bool _isSignedIn;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SignInText))] private bool _isSigningIn;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SignInText), nameof(IsOnGooglePage))] private bool _isSigningIn;
     [ObservableProperty] private string _email = "Not connected";
     [ObservableProperty] private string _storageText = "";
     [ObservableProperty] private string _storageNote = "";
@@ -334,9 +334,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void CancelSignIn() => _signIn?.Cancel();
-
-    [RelayCommand]
     private void SignOut()
     {
         if (IsRunning == false)
@@ -354,6 +351,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         using CancellationTokenSource cancel = _signIn = new();
+        if (signIn)
+        {
+            ShowSteps("Connect your Google Photos", "Choose your Google account.", "If Google says it hasn't verified this app, press Continue.",
+                "Tick every box, then press Continue. This window then goes on by itself.");
+        }
+
         IsSigningIn = signIn;
         Error = "";
         try
@@ -383,6 +386,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             _signIn = null;
+            if (signIn)
+            {
+                GooglePage.Close();
+            }
+
             IsSigningIn = false;
         }
     }
@@ -407,7 +415,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanChoose))] private bool _isScanning;
     /// <summary>Google's page is open in the browser.</summary>
-    [ObservableProperty] private bool _isChoosing;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsOnGooglePage))] private bool _isChoosing;
+    public bool IsOnGooglePage => IsChoosing || IsSigningIn;
+    internal GooglePage GooglePage => _services.GooglePage;
     /// <summary>The chosen photos came through Google, which removes the location.</summary>
     [ObservableProperty] private bool _locationRemoved;
     [ObservableProperty] private double _scanPercent;
@@ -436,14 +446,35 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public GuideOption[] Guides { get; } =
     {
+        new("One album", "Type its name, and Google finds it", "Album name, for example: Summer in Italy"),
         new("As much as possible", $"Up to {PhotosPicker.MAX_PHOTOS:N0} photos at a time, newest first"),
-        new("One album", "Find an album by its name", "Album name, for example: Summer in Italy"),
         new("A year or a place", "Such as old photos you rarely open", "For example: 2019, or Paris"),
     };
 
     [ObservableProperty] private GuideOption _guide;
     [ObservableProperty] private string _searchText = "";
-    [ObservableProperty] private string _guideSteps = "";
+    [ObservableProperty] private string _googlePageTitle = "";
+    [ObservableProperty] private IReadOnlyList<GuideStep> _guideSteps = Array.Empty<GuideStep>();
+    /// <summary>What to search for is ready to paste on Google's page.</summary>
+    [ObservableProperty] private bool _hasCopied;
+
+    private void ShowSteps(string title, params string[] steps) => (GooglePageTitle, GuideSteps) = (title, steps.Select((s, i) => new GuideStep(i + 1, s)).ToList());
+
+    [RelayCommand]
+    private void ShowGooglePage() => GooglePage.ShowAgain();
+
+    [RelayCommand]
+    private void CancelGooglePage()
+    {
+        _signIn?.Cancel();
+        if (IsChoosing)
+        {
+            _scan?.Cancel();
+        }
+    }
+
+    [RelayCommand]
+    private Task CopySearch() => CopyText?.Invoke(SearchText.Trim()) ?? Task.CompletedTask;
 
     [RelayCommand]
     private void ChooseGuide(GuideOption option)
@@ -466,29 +497,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         string search = Guide.HasSearch ? SearchText.Trim() : "";
-        List<string> steps = new() { "Click every photo you want to shrink.", "Press Done. This window then comes back by itself." };
+        bool album = Guide == Guides[0];
+        List<string> steps = new() { "Click every photo you want to shrink.", "Press Done. This window then goes on by itself." };
         if (search != "" && CopyText != null)
         {
             await CopyText(search);
-            steps.Insert(0, $"Click the search box, press Ctrl + V to paste \u201c{search}\u201d, then press Enter.");
+            steps.Insert(0, $"Click the search box, press Ctrl + V to paste \u201c{search}\u201d, then press Enter.{(album ? " Open the album if Google shows it." : "")}");
         }
         else if (Guide.HasSearch)
         {
-            steps.Insert(0, "Use the search box to find what you want.");
+            steps.Insert(0, album ? "Type the name of your album in the search box and press Enter." : "Use the search box to find what you want.");
         }
 
-        GuideSteps = string.Join("\n", steps.Select((step, i) => $"{i + 1}.  {step}"));
+        HasCopied = search != "" && CopyText != null;
+        ShowSteps(album ? "Choose the photos of your album" : "Choose your photos", steps.ToArray());
         ChosenPhotos? chosen = null;
         IsChoosing = true;
         bool loaded = await LoadAsync("Waiting for you to choose photos in your browser...", async (progress, token) =>
         {
             chosen = await _services.Picker().PickAsync(() =>
             {
+                GooglePage.Close();
                 (IsChoosing, ScanTitle) = (false, "Reading the sizes of your photos...");
                 Returned?.Invoke();
             }, progress, token);
             return chosen.Files.Count > 0 ? chosen.Files : throw new InvalidDataException("You didn't choose any photos.");
         });
+        GooglePage.Close();
         IsChoosing = false;
         ChosenPhotos? old = loaded ? _chosen : chosen;
         if (loaded)
@@ -503,9 +538,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             await old.CloseAsync();
         }
     }
-
-    [RelayCommand]
-    private void CancelChoosing() => _scan?.Cancel();
 
     /// <summary>Replaces the photos. False when that failed; the earlier ones then stay.</summary>
     private async Task<bool> LoadAsync(string title, Func<IProgress<ScanProgress>, CancellationToken, Task<IReadOnlyList<PhotoFile>>> load)

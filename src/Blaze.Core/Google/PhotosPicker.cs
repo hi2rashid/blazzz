@@ -44,7 +44,7 @@ namespace Blaze.Google
                     throw new PhotosApiException("Google Photos did not open its photo page.");
                 }
 
-                _openBrowser(page);
+                _openBrowser(page.TrimEnd('/') + "/autoclose"); // the page closes after Done
                 session = await WaitAsync(id, session, cancellationToken);
                 photos = new ChosenPhotos(_api, id, Time(session["expireTime"]));
                 chosen();

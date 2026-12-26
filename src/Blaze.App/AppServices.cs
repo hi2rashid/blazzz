@@ -27,13 +27,14 @@ internal sealed class AppServices
         DefaultFolder = defaultFolder;
         _http = new HttpClient(network ?? new HttpClientHandler()) { Timeout = TimeSpan.FromMinutes(10) };
         Open = openUrl ?? (target => Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose());
+        GooglePage = new GooglePage(Open);
         Settings = LoadSettings();
         History = new History(Path.Combine(_data, "history.db"), Settings.Folder == null ? null : BackupPath);
         OldHistory.TakeOver(_data, History);
         CleanWork();
         if ((key ?? BuiltInKey()) is GoogleClient client)
         {
-            Login = new GoogleLogin(client, _http, new TokenStore(Path.Combine(_data, "google-login")), Open);
+            Login = new GoogleLogin(client, _http, new TokenStore(Path.Combine(_data, "google-login")), GooglePage.Open);
         }
     }
 
@@ -45,6 +46,8 @@ internal sealed class AppServices
     public string DefaultFolder { get; }
     public string CopiesFolder => Path.Combine(Settings.Folder!, "Copies");
     public Action<string> Open { get; }
+    /// <summary>Connecting and choosing photos.</summary>
+    public GooglePage GooglePage { get; }
     public History History { get; }
     public AppSettings Settings { get; }
     /// <summary>Null when Blaze was built without a Google login key.</summary>
@@ -144,7 +147,7 @@ internal sealed class AppServices
 
     public Task<GoogleAccount> AccountAsync(string accessToken, CancellationToken cancellationToken) => GoogleAccount.LoadAsync(_http, accessToken, cancellationToken);
 
-    public PhotosPicker Picker() => new(_http, Login!.AccessTokenAsync, Open);
+    public PhotosPicker Picker() => new(_http, Login!.AccessTokenAsync, GooglePage.Open);
 
     public AlbumUploader Uploader(GoogleAccount account, string? albumId, Action<string> albumCreated) =>
         new(new PhotosApi(_http, Login!.AccessTokenAsync), $"{AppName.ALBUM} {DateTime.Now:yyyy-MM-dd HH-mm}", albumId, albumCreated, account,

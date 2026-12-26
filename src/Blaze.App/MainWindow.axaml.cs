@@ -32,10 +32,14 @@ public partial class MainWindow : Window
         {
             if (DataContext is MainViewModel model)
             {
-                model.Returned += Activate;
+                model.Returned += ToFront;
+                model.GooglePage.Area = () => WindowState == WindowState.Minimized || IsVisible == false ? null : GooglePage.Area;
                 model.CopyText = text => Clipboard?.SetTextAsync(text) ?? Task.CompletedTask;
             }
         };
+        // Google's page moves along, and stays on top of its place when the person clicks on Blazzz.
+        PositionChanged += (_, _) => (DataContext as MainViewModel)?.GooglePage.Follow();
+        Activated += (_, _) => (DataContext as MainViewModel)?.GooglePage.Follow();
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape && DataContext is MainViewModel model)
@@ -67,6 +71,19 @@ public partial class MainWindow : Window
             // A maximized window without the system frame is a little larger than the screen.
             Padding = OffScreenMargin;
         }
+    }
+
+    /// <summary>Windows may refuse to give an app the focus, but not to put it on top.</summary>
+    private void ToFront()
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Topmost = true;
+        Topmost = false;
+        Activate();
     }
 
     private void ToggleMaximized() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;

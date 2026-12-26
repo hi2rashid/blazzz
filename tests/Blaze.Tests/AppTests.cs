@@ -663,12 +663,14 @@ namespace Blaze.Tests
 
             await model.SignInCommand.ExecuteAsync(null);
             Assert.True(model.CanChoose); // Blazzz explains first, before Google's page opens
-            model.ChooseGuideCommand.Execute(model.Guides[1]);
+            Assert.Equal("One album", model.Guide.Title); // what most people choose
             model.SearchText = " Summer ";
             await model.ChooseFromGoogleCommand.ExecuteAsync(null);
 
             Assert.Equal((2, "", "Summer", "2000"), (model.Step, model.Error, copied, _library.MaxPhotos));
-            Assert.Contains("Summer", model.GuideSteps);
+            Assert.Contains("Summer", model.GuideSteps[0].Text);
+            Assert.EndsWith("/picker/s/autoclose", _opened[^1]);
+            Assert.False(model.IsOnGooglePage);
             Assert.Equal(0, _library.Downloads);
             Assert.Equal("3", model.CountText); // not the copy made earlier, the HEIC or the video
             Assert.Equal(_library.Chosen[2].Bytes.Length, model.Shown.Single(p => p.Name == "noending.jpg").File.Size);
@@ -695,6 +697,50 @@ namespace Blaze.Tests
             Assert.All(again.Originals, o => Assert.True(o.LocationRemoved)); // the warning survives a restart
         }
 
+        [Theory]
+        [InlineData("chrome", "Google Photos", true)]
+        [InlineData("msedge", "Sign in - Google Accounts", true)]
+        [InlineData("chrome", "Google Photos - Google Chrome", false)]
+        [InlineData("msedge", "Mail and 2 more pages - Personal - Microsoft\u200b Edge", false)]
+        [InlineData("chrome", "", false)]
+        [InlineData("firefox", "Google Photos", false)]
+        public void Only_a_page_without_tabs_is_moved_and_closed(string browser, string title, bool isPage) =>
+            Assert.Equal(isPage, GooglePage.IsPageTitle(browser, title));
+
+        [AvaloniaFact]
+        public async Task The_steps_stay_visible_while_a_google_page_is_open_and_it_can_be_opened_again()
+        {
+            _key = new GoogleClient("id", "secret");
+            _library.Chosen.Add(("a.jpg", "PHOTO", Photo(1)));
+            using MainViewModel model = new(Services());
+            MainWindow window = new() { DataContext = model, Width = 1280, Height = 800 };
+            window.Show();
+            Task connect = model.SignInCommand.ExecuteAsync(null);
+            Assert.True(model.IsOnGooglePage);
+            Assert.Equal(3, model.GuideSteps.Count);
+            model.CancelGooglePageCommand.Execute(null);
+            await connect;
+            Assert.False(model.IsOnGooglePage);
+
+            Browse(() => { });
+            await model.SignInCommand.ExecuteAsync(null);
+            Browse(); // the person looks around and doesn't press Done yet
+            model.SearchText = "Summer in Italy";
+            Task choose = model.ChooseFromGoogleCommand.ExecuteAsync(null);
+            await Until(() => _opened[^1].EndsWith("/autoclose"));
+            Assert.True(model.IsOnGooglePage);
+            Avalonia.PixelRect area = model.GooglePage.Area!()!.Value;
+            Assert.True(area is { X: >= 330, Width: > 900, Height: > 700 }, area.ToString());
+
+            int opened = _opened.Count;
+            Browse(() => { });
+            model.ShowGooglePageCommand.Execute(null);
+            await choose;
+            Assert.Equal((opened + 1, 2, false), (_opened.Count, model.Step, model.IsOnGooglePage));
+            Assert.Null(model.GooglePage.Area!());
+            window.Close();
+        }
+
         [AvaloniaFact]
         public async Task Choosing_can_be_cancelled_and_photos_that_do_not_arrive_can_be_tried_again()
         {
@@ -705,7 +751,7 @@ namespace Blaze.Tests
             Task choosing = model.ChooseFromGoogleCommand.ExecuteAsync(null);
             Assert.True(model.IsChoosing);
             await Task.Delay(200);
-            model.CancelChoosingCommand.Execute(null);
+            model.CancelGooglePageCommand.Execute(null);
             await choosing;
             Assert.Equal((false, 1, "", true), (model.IsChoosing, model.Step, model.Error, model.CanChoose));
             Assert.True(_library.SessionClosed);
