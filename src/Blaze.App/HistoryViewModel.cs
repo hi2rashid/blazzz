@@ -38,7 +38,7 @@ public sealed partial class HistoryRow : ObservableObject
         PhotoState.Stopped => "Still to do: choose it again",
         _ => "Still to do",
     };
-    public string DetailText => Photo.Note ?? (IsDone && Photo.LocationRemoved ? "Google removed the location, if it had one" : IsDone ? "All details kept" : "");
+    public string DetailText => Photo.Note ?? (IsDone && Photo.LocationRemoved ? Photo.Source == null ? "Arrived without a location" : "Google removed the location, if it had one" : IsDone ? "All details kept" : "");
     public bool LostSomething => IsDone && Photo.LocationRemoved;
     public bool HasCopy => Photo.CopyLink != null;
     public string KeptText => Photo.KeptFile == null ? "" : $"Your original is kept in {Photo.KeptFile}";

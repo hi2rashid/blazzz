@@ -69,7 +69,6 @@ public sealed partial class PhotoTile : ObservableObject
         File = file;
         _changed = changed;
         _isSelected = CanShrink;
-        _thumbnail = Text.Picture(file.Thumbnail);
     }
 
     internal PhotoFile File { get; }
@@ -84,8 +83,8 @@ public sealed partial class PhotoTile : ObservableObject
 
     internal long After { get; private set; }
 
-    /// <summary>For photos that are still at Google.</summary>
-    internal async Task LoadThumbnailAsync() => Thumbnail ??= await Text.FetchPictureAsync(File);
+    /// <summary>Only once it is shown: an album can have thousands.</summary>
+    internal async Task LoadThumbnailAsync() => Thumbnail ??= Text.Picture(File.Thumbnail) ?? await Text.FetchPictureAsync(File);
 
     internal void Show(QualityPreset preset)
     {
@@ -204,15 +203,18 @@ public sealed record GuideStep(int Number, string Text);
 
 public sealed partial class GuideOption : ObservableObject
 {
-    internal GuideOption(string title, string about, string? example = null)
+    internal GuideOption(string title, string about, string note, string? example = null)
     {
         Title = title;
         About = about;
+        Note = note;
         Example = example;
     }
 
     public string Title { get; }
     public string About { get; }
+    /// <summary>What the copies can lose this way.</summary>
+    public string Note { get; }
     /// <summary>For the box with what to search for; null when there is nothing to search.</summary>
     public string? Example { get; }
     public bool HasSearch => Example != null;

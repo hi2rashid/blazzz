@@ -113,7 +113,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 if (run.Session == null)
                 {
-                    return await Task.Run(() => PhotoSource.Open(run.Paths.Where(File.Exists), WorkFolder, progress, token), token);
+                    return await Task.Run(() => PhotoSource.Open(run.Paths.Where(Path.Exists), progress, token), token);
                 }
 
                 chosen = await _services.Picker().ReopenAsync(run.Session, run.SessionEndsUtc, progress, token);
@@ -418,8 +418,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsOnGooglePage))] private bool _isChoosing;
     public bool IsOnGooglePage => IsChoosing || IsSigningIn;
     internal GooglePage GooglePage => _services.GooglePage;
-    /// <summary>The chosen photos came through Google, which removes the location.</summary>
+    /// <summary>Some photos arrived without a location.</summary>
     [ObservableProperty] private bool _locationRemoved;
+    [ObservableProperty] private string _locationText = "";
     [ObservableProperty] private double _scanPercent;
     [ObservableProperty] private string _scanTitle = "No photos yet";
     [ObservableProperty] private string _scanDetail = "";
@@ -430,25 +431,126 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     internal async Task AddPhotosAsync(IReadOnlyList<string> paths)
     {
-        if (paths.Count > 0 && await LoadAsync("Opening your photos...", (progress, token) => Task.Run(() => PhotoSource.Open(paths, WorkFolder, progress, token), token)))
+        if (paths.Count > 0 && await LoadAsync("Opening your photos...", (progress, token) => Task.Run(() => PhotoSource.Open(paths, progress, token), token)))
         {
-            ChosenPhotos? old = _chosen;
-            (_paths, _chosen) = (paths, null);
-            if (old != null)
+            await UsePathsAsync(paths);
+        }
+    }
+
+    private async Task UsePathsAsync(IReadOnlyList<string> paths)
+    {
+        ChosenPhotos? old = _chosen;
+        (_paths, _chosen) = (paths, null);
+        if (old != null)
+        {
+            await old.CloseAsync();
+        }
+    }
+
+    // ---- A whole album, which the person downloads on the Google Photos website
+
+    [ObservableProperty] private bool _isWaitingForAlbum;
+    [ObservableProperty] private string _albumStatus = "";
+    [ObservableProperty] private string _albumSpace = "";
+    private TaskCompletionSource<IReadOnlyList<string>>? _albumElsewhere;
+
+    /// <summary>The person saved the album outside the downloads folder.</summary>
+    internal void UseAlbum(IReadOnlyList<string> paths)
+    {
+        if (paths.Count > 0)
+        {
+            _albumElsewhere?.TrySetResult(paths);
+        }
+    }
+
+    /// <summary>
+    /// Opens the person's albums on the Google Photos website and waits for the download of one. Everything on that page
+    /// is done by the person: Google has no way for apps to see or download albums.
+    /// </summary>
+    private async Task ChooseAlbumAsync()
+    {
+        AlbumDownload download = new(_services.DownloadsFolder, _services.DownloadsPause);
+        TaskCompletionSource<IReadOnlyList<string>> elsewhere = _albumElsewhere = new();
+        ShowSteps("Download your album", "Click the album you want to shrink.", "Click the three dots at the top right, then \u201cDownload all\u201d.",
+            $"Leave Google's page open. {AppName.NAME} notices when the album has arrived and goes on by itself.");
+        ShowAlbumProgress(0);
+        (HasCopied, IsWaitingForAlbum, IsChoosing) = (false, true, true);
+        IReadOnlyList<string> paths = Array.Empty<string>();
+        bool loaded = await LoadAsync("Waiting for your album...", async (progress, token) =>
+        {
+            GooglePage.Open("https://photos.google.com/albums" + (_account.Email == null ? "" : "?authuser=" + Uri.EscapeDataString(_account.Email)));
+            using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Task<IReadOnlyList<string>> arrived = download.WaitAsync(new Progress<DownloadProgress>(p => ShowAlbumProgress(p.Bytes)), stop.Token);
+            try
             {
-                await old.CloseAsync();
+                paths = await await Task.WhenAny(arrived, elsewhere.Task);
             }
+            finally
+            {
+                stop.Cancel();
+            }
+
+            GooglePage.Close();
+            (IsWaitingForAlbum, IsChoosing, ScanTitle) = (false, false, "Opening your album...");
+            Returned?.Invoke();
+            return await Task.Run(() => PhotoSource.Open(paths, progress, token), token);
+        });
+        GooglePage.Close();
+        (IsWaitingForAlbum, IsChoosing, _albumElsewhere) = (false, false, null);
+        if (loaded == false)
+        {
+            return;
+        }
+
+        await UsePathsAsync(paths);
+        CanRetry = false;
+        Step = 2;
+        int dateless = _photos.Count(p => p.File.NotYet == PhotoSource.DATE_LOST);
+        if (dateless > 0)
+        {
+            Error = $"{Text.Photos(dateless)} arrived without the date, so {AppName.NAME} leaves {(dateless == 1 ? "it" : "them")} alone: the copy would lose it too. Choosing {(dateless == 1 ? "it" : "them")} with \u201c{Guides[1].Title}\u201d in step 01 usually keeps the date.";
+        }
+    }
+
+    private void ShowAlbumProgress(long bytes)
+    {
+        AlbumStatus = bytes > 0 ? $"Downloading: {Text.Bytes(bytes)} so far" : "Waiting for the download to begin. Google can need a few minutes to prepare a large album.";
+        long? free = _services.RunOptions.FreeSpace(_services.DownloadsFolder);
+        AlbumSpace = free is not long space ? "" : space < _services.RunOptions.LeaveFree
+            ? $"Only {Text.Bytes(space)} is free on this computer. Make space, or the download can fail."
+            : $"The whole album has to fit on this computer. {Text.Bytes(space)} is free.";
+    }
+
+    [ObservableProperty] private bool _hasAlbumFile;
+    [ObservableProperty] private string _albumFileText = "";
+
+    /// <summary>The download is the person's own file, and can be the only full copy once they delete the originals.</summary>
+    private void ShowAlbumFile()
+    {
+        List<FileInfo> files = _paths.Where(p => p.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && File.Exists(p)).Select(p => new FileInfo(p)).ToList();
+        HasAlbumFile = files.Count > 0;
+        AlbumFileText = files.Count == 0 ? "" : $"The download \u201c{files[0].Name}\u201d{(files.Count > 1 ? $" and {files.Count - 1} more" : "")} still takes {Text.Bytes(files.Sum(f => f.Length))} on this computer. It has your originals. Delete it yourself once you have checked the copies.";
+    }
+
+    [RelayCommand]
+    private void ShowAlbumFileInFolder()
+    {
+        if (_paths.FirstOrDefault(File.Exists) is string file)
+        {
+            _services.Open(Path.GetDirectoryName(file)!);
         }
     }
 
     /// <summary>Puts text on the clipboard; the window sets it.</summary>
     internal Func<string, Task>? CopyText;
 
+    private const string LOCATION = "Google removes the location from photos that are picked this way, so the smaller copies won't have it. Your originals keep it until you delete them.";
+
     public GuideOption[] Guides { get; } =
     {
-        new("One album", "Type its name, and Google finds it", "Album name, for example: Summer in Italy"),
-        new("As much as possible", $"Up to {PhotosPicker.MAX_PHOTOS:N0} photos at a time, newest first"),
-        new("A year or a place", "Such as old photos you rarely open", "For example: 2019, or Paris"),
+        new("A whole album", "One click downloads all its photos", $"{AppName.NAME} checks every photo of the album. One that arrives without its date is left alone, and it tells you when the location is missing."),
+        new("Photos I pick", $"Click them one by one, up to {PhotosPicker.MAX_PHOTOS:N0}", LOCATION),
+        new("A year or a place", "Search first, then click the photos", LOCATION, "For example: 2019, or Paris"),
     };
 
     [ObservableProperty] private GuideOption _guide;
@@ -496,21 +598,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (Guide == Guides[0])
+        {
+            await ChooseAlbumAsync();
+            return;
+        }
+
         string search = Guide.HasSearch ? SearchText.Trim() : "";
-        bool album = Guide == Guides[0];
         List<string> steps = new() { "Click every photo you want to shrink.", "Press Done. This window then goes on by itself." };
         if (search != "" && CopyText != null)
         {
             await CopyText(search);
-            steps.Insert(0, $"Click the search box, press Ctrl + V to paste \u201c{search}\u201d, then press Enter.{(album ? " Open the album if Google shows it." : "")}");
+            steps.Insert(0, $"Click the search box, press Ctrl + V to paste \u201c{search}\u201d, then press Enter.");
         }
         else if (Guide.HasSearch)
         {
-            steps.Insert(0, album ? "Type the name of your album in the search box and press Enter." : "Use the search box to find what you want.");
+            steps.Insert(0, "Use the search box to find what you want.");
         }
 
         HasCopied = search != "" && CopyText != null;
-        ShowSteps(album ? "Choose the photos of your album" : "Choose your photos", steps.ToArray());
+        ShowSteps("Choose your photos", steps.ToArray());
         ChosenPhotos? chosen = null;
         IsChoosing = true;
         bool loaded = await LoadAsync("Waiting for you to choose photos in your browser...", async (progress, token) =>
@@ -567,7 +674,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             int ready = _photos.Count(p => p.CanShrink);
             (ScanPercent, ScanTitle) = (100, $"{Text.Photos(ready)} ready");
             ScanDetail = _photos.Count > ready ? $"Can't be shrunk yet: {_photos.Count - ready:N0}" : Text.Bytes(files.Sum(f => f.Size));
-            LocationRemoved = files.Any(f => f.LocationRemoved);
+            int noPlace = files.Count(f => f.LocationRemoved && f.NotYet == null);
+            LocationRemoved = noPlace > 0;
+            LocationText = files.Any(f => f.Source != null) ? "Google removed the location from these photos, so the copies have none."
+                : $"{Text.Photos(noPlace)} arrived without a location. If Google Photos shows one, the copies won't have it.";
             CanContinue = true;
             _shownCount = TOP;
             ShowPhotos();
@@ -891,7 +1001,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // Copies to upload are deleted after it, so they belong to the work; the others are the result.
             string work = saved.WorkFolder ?? _services.NewWorkFolder("run");
             _copies = _uploads ? work : saved.Copies!;
-            _uploader = _uploads ? _services.Uploader(_account, saved.AlbumId, album => history.SetAlbum(id, album)) : null;
+            _uploader = _uploads ? _services.Uploader(_account, AlbumDownload.NameOf(saved.Paths), saved.AlbumId, album => history.SetAlbum(id, album)) : null;
             runner = _runner = new BatchRunner(files, BatchSize, _quality.Preset, _copies, work, history, _uploader, _services.RunOptions with { KeepFolder = _services.Settings.KeepFolder });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or SqliteException)
@@ -1184,6 +1294,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         HasOriginals = Originals.Count > 0;
         OriginalsHaveLocation = Originals.Any(o => o.LocationRemoved);
+        ShowAlbumFile();
         ShowReclaim();
     }
 

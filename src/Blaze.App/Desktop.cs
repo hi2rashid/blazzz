@@ -49,6 +49,25 @@ internal static partial class Desktop
         }
     }
 
+    /// <summary>Where browsers save downloads, unless the person changed that in the browser.</summary>
+    public static string Downloads()
+    {
+        if (OperatingSystem.IsWindows() && SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, 0, out nint text) == 0)
+        {
+            string? path = Marshal.PtrToStringUni(text);
+            Marshal.FreeCoTaskMem(text);
+            if (string.IsNullOrEmpty(path) == false)
+            {
+                return path;
+            }
+        }
+
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    }
+
+    [LibraryImport("shell32.dll")]
+    private static partial int SHGetKnownFolderPath(in Guid folder, uint flags, nint user, out nint path);
+
     [LibraryImport("kernel32.dll")]
     private static partial uint SetThreadExecutionState(uint flags);
 }

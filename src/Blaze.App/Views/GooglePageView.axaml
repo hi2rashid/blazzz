@@ -18,6 +18,13 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+          <Border IsVisible="{Binding IsWaitingForAlbum}" Background="{StaticResource Well}" BorderBrush="{StaticResource Trim}" BorderThickness="1" CornerRadius="7" Padding="14,12">
+            <StackPanel Spacing="10">
+              <TextBlock Text="{Binding AlbumStatus}" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <TextBlock Classes="muted" Text="{Binding AlbumSpace}" FontSize="13" TextWrapping="Wrap" />
+              <Button x:Name="AlbumElsewhere" Classes="link" Content="I saved it somewhere else" />
+            </StackPanel>
+          </Border>
           <StackPanel IsVisible="{Binding IsChoosing}" Spacing="12">
             <Button Content="Copy the name again" Command="{Binding CopySearchCommand}" IsVisible="{Binding HasCopied}" />
             <TextBlock Classes="muted" TextWrapping="Wrap"><Run Text="Use the same Google account: " /><Run Text="{Binding Email}" /></TextBlock>

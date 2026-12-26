@@ -53,6 +53,10 @@ internal sealed class AppServices
     /// <summary>Null when Blaze was built without a Google login key.</summary>
     public GoogleLogin? Login { get; }
 
+    /// <summary>Where the browser puts an album.</summary>
+    public string DownloadsFolder { get; init; } = Desktop.Downloads();
+    public TimeSpan DownloadsPause { get; init; } = TimeSpan.FromSeconds(1);
+
     /// <summary>Shorter in tests.</summary>
     public RunOptions RunOptions { get; init; } = new();
 
@@ -149,8 +153,9 @@ internal sealed class AppServices
 
     public PhotosPicker Picker() => new(_http, Login!.AccessTokenAsync, GooglePage.Open);
 
-    public AlbumUploader Uploader(GoogleAccount account, string? albumId, Action<string> albumCreated) =>
-        new(new PhotosApi(_http, Login!.AccessTokenAsync), $"{AppName.ALBUM} {DateTime.Now:yyyy-MM-dd HH-mm}", albumId, albumCreated, account,
+    /// <param name="original">The name of the album that the photos come from; null when they come from several places.</param>
+    public AlbumUploader Uploader(GoogleAccount account, string? original, string? albumId, Action<string> albumCreated) =>
+        new(new PhotosApi(_http, Login!.AccessTokenAsync), original == null ? $"{AppName.ALBUM} {DateTime.Now:yyyy-MM-dd HH-mm}" : $"{original} ({AppName.NAME})", albumId, albumCreated, account,
             async token => await AccountAsync(await Login.AccessTokenAsync(token), token));
 
     /// <summary>google-login-key.json from the top folder of the source, put into the program when it is built.</summary>

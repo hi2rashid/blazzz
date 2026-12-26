@@ -83,8 +83,8 @@
               </TextBox>
               <Button Classes="primary" Content="Next: open Google Photos" FontSize="16" Padding="22,12" HorizontalAlignment="Center" Command="{Binding ChooseFromGoogleCommand}" />
             </StackPanel>
-            <TextBlock Classes="muted" MaxWidth="560" TextWrapping="Wrap" TextAlignment="Center" FontSize="13" IsVisible="{Binding HasFolder}"
-                       Text="Google removes the location from photos that apps receive, so the smaller copies won't have it. Your originals keep it until you delete them." />
+            <TextBlock Classes="muted" MaxWidth="560" TextWrapping="Wrap" TextAlignment="Center" FontSize="13" IsVisible="{Binding CanChoose}"
+                       Text="{Binding Guide.Note}" />
             <Button x:Name="Browse" Classes="link" Content="Or use photos from this PC" IsVisible="{Binding HasFolder}" HorizontalAlignment="Center" IsEnabled="{Binding !IsScanning}" />
           </StackPanel>
         </Panel>

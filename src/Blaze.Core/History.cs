@@ -269,6 +269,13 @@ namespace Blaze
         /// <summary>The same photo, finished earlier, whatever its name.</summary>
         public PhotoRecord? Find(string hash) => Records("hash=$hash AND state='Confirmed'", "id", ("$hash", hash)).FirstOrDefault();
 
+        /// <summary>
+        /// The same photo, finished after it came another way: chosen on Google's page or in an album download. Google
+        /// removes details only from the first, so the files differ. Two copies of one original would only take space.
+        /// </summary>
+        public PhotoRecord? FindOtherWay(PhotoFile photo) => photo.Taken == null ? null
+            : Records($"name=$name AND taken=$taken AND state='Confirmed' AND source IS {(photo.Source == null ? "NOT " : "")}NULL", "id", ("$name", photo.Name), ("$taken", Time(photo.Taken))).FirstOrDefault();
+
         /// <summary>The <see cref="PhotoFile.Key"/> of every finished photo.</summary>
         public HashSet<string> Keys => Read("SELECT key,hash FROM photos WHERE state='Confirmed'", r => new[] { r.GetString(0), r.GetString(1) }).SelectMany(k => k).Where(k => k != "").ToHashSet();
 

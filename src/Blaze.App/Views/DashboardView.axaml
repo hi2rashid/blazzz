@@ -97,7 +97,7 @@
             </StackPanel>
           </vm:BrushedBorder>
           <Border Background="#3A2E14" BorderBrush="{StaticResource Warn}" BorderThickness="1" CornerRadius="7" Padding="12,9" Margin="0,0,0,4" IsVisible="{Binding LocationRemoved}">
-            <TextBlock TextWrapping="Wrap" FontSize="13" Text="Google removed the location from these photos, so the copies have none." />
+            <TextBlock TextWrapping="Wrap" FontSize="13" Text="{Binding LocationText}" />
           </Border>
           <Button Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Height="48" Command="{Binding StartShrinkingCommand}" IsEnabled="{Binding CanStart}">
             <StackPanel Orientation="Horizontal" Spacing="9">

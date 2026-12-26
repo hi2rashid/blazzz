@@ -8,6 +8,7 @@ public partial class GooglePageView : UserControl
     public GooglePageView()
     {
         InitializeComponent();
+        AlbumElsewhere.Click += async (_, _) => (DataContext as MainViewModel)?.UseAlbum(await Pick.FilesAsync(this, "Choose the album you downloaded", true, "Album", "*.zip"));
         PageArea.SizeChanged += (_, _) => (DataContext as MainViewModel)?.GooglePage.Follow();
     }
 

@@ -233,7 +233,7 @@ namespace Blaze
                         continue;
                     }
 
-                    if (_uploader != null && _history.Find(item.File.Hash) is PhotoRecord earlier)
+                    if (_uploader != null && (_history.Find(item.File.Hash) ?? _history.FindOtherWay(item.File)) is PhotoRecord earlier)
                     {
                         item.After = earlier.After;
                         DeleteDownload(item);
@@ -256,7 +256,7 @@ namespace Blaze
                     }
 
                     string? kept = null;
-                    if (_options.KeepFolder is string keep && item.File.Source != null && await PersistAsync(item, PhotoState.Compressing, async () =>
+                    if (_options.KeepFolder is string keep && item.File.Fetch != null && await PersistAsync(item, PhotoState.Compressing, async () =>
                         {
                             CheckSpace(keep, item.File.Size);
                             kept = await Task.Run(() => Originals.Keep(item.File, keep));

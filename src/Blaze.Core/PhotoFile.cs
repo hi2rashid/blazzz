@@ -44,8 +44,12 @@ namespace Blaze
     /// </summary>
     internal static class PhotoSource
     {
-        public const int MAX_FILES = 500;
+        /// <summary>As many as an album in Google Photos can have.</summary>
+        public const int MAX_FILES = 20_000;
         public const string VIDEOS_LATER = "Videos coming soon";
+        private const string NOT_JPEG = "Not really a JPEG photo", DAMAGED = "Damaged: it can't be opened";
+        /// <summary>Google sometimes gives a smaller picture without any details. A copy of that could not replace the original.</summary>
+        internal const string DATE_LOST = "Arrived without its date";
         private const string CLIP_LOST = "Live Photo: its clip would be lost";
 
         private static readonly string[] JPEG = { ".jpg", ".jpeg" };
@@ -53,27 +57,31 @@ namespace Blaze
         private static readonly string[] VIDEOS = { ".mp4", ".mov", ".m4v", ".3gp", ".avi", ".mkv", ".webm", ".mts", ".wmv", ".mpg" };
 
         /// <summary>
-        /// Largest first, every photo once. Photos in a .zip are unpacked one at a time into <paramref name="unpackTo"/>
-        /// to look at them, and again when their turn comes.
+        /// Largest first, every photo once. Photos in a .zip are unpacked one at a time, when their turn comes. A folder
+        /// is a .zip that the browser has unpacked already.
         /// </summary>
-        public static IReadOnlyList<PhotoFile> Open(IEnumerable<string> paths, string unpackTo, IProgress<ScanProgress>? progress = null, CancellationToken cancellationToken = default)
+        public static IReadOnlyList<PhotoFile> Open(IEnumerable<string> paths, IProgress<ScanProgress>? progress = null, CancellationToken cancellationToken = default)
         {
             List<Entry> files = new();
             foreach (string path in paths)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (IsOneOf(path, ".zip"))
+                if (Directory.Exists(path))
+                {
+                    files.AddRange(Directory.GetFiles(path).Where(IsMedia).Select(f => new Entry(Path.GetFileName(f), f, null, true)));
+                }
+                else if (IsOneOf(path, ".zip"))
                 {
                     files.AddRange(Entries(path));
                 }
                 else if (KindOf(path) != null)
                 {
-                    files.Add(new Entry(Path.GetFileName(path), path, null));
+                    files.Add(new Entry(Path.GetFileName(path), path, null, false));
                 }
 
                 if (files.Count > MAX_FILES)
                 {
-                    throw new InvalidDataException($"That is more than {MAX_FILES} files. Choose fewer at a time.");
+                    throw new InvalidDataException($"That is more than {MAX_FILES:N0} files. Choose fewer at a time.");
                 }
             }
 
@@ -82,7 +90,7 @@ namespace Blaze
                 throw new InvalidDataException($"There are no photos in what you chose. {AppName.NAME} takes photos, or the .zip file from the Google Photos website.");
             }
 
-            return Read(files, unpackTo, progress, cancellationToken);
+            return Read(files, progress, cancellationToken);
         }
 
         /// <summary>The photo as Google delivered it.</summary>
@@ -109,19 +117,29 @@ namespace Blaze
             return KindOf(name) == MediaKind.Photo ? name : name + "." + (type is "jpeg" or "" ? "jpg" : type);
         }
 
-        private static IReadOnlyList<PhotoFile> Read(List<Entry> files, string unpackTo, IProgress<ScanProgress>? progress, CancellationToken cancellationToken)
+        private static IReadOnlyList<PhotoFile> Read(List<Entry> files, IProgress<ScanProgress>? progress, CancellationToken cancellationToken)
         {
             HashSet<string> clips = files.Where(f => IsOneOf(f.Name, VIDEOS)).Select(f => Path.GetFileNameWithoutExtension(f.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, PhotoFile> found = new();
             int done = 0;
             object gate = new();
-            Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 4), CancellationToken = cancellationToken }, file =>
+            // Opening a .zip reads its whole list of files, so every thread keeps them open.
+            Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 4), CancellationToken = cancellationToken },
+                () => new Dictionary<string, ZipArchive>(), (file, _, zips) =>
             {
-                PhotoFile photo = file.Number == null ? Read(file.Name, file.Path, clips) : ReadPacked(file, unpackTo, clips);
+                PhotoFile photo = file.FromGoogle ? ReadDownloaded(file, zips, clips) : Read(file.Name, file.Path, clips);
                 lock (gate)
                 {
                     found.TryAdd(photo.Hash, photo);
                     progress?.Report(new ScanProgress(found.Count, (double)++done / files.Count));
+                }
+
+                return zips;
+            }, zips =>
+            {
+                foreach (ZipArchive zip in zips.Values)
+                {
+                    zip.Dispose();
                 }
             });
             return found.Values.OrderByDescending(p => p.Size).ThenBy(p => p.Name, StringComparer.Ordinal).ToList();
@@ -129,43 +147,102 @@ namespace Blaze
 
         /// <param name="Path">Of the photo, or of the .zip it is in.</param>
         /// <param name="Number">Which file in the .zip: names can repeat, or point outside a folder.</param>
-        private sealed record Entry(string Name, string Path, int? Number);
+        /// <param name="FromGoogle">Downloaded from the Google Photos website, so it may have lost something on the way.</param>
+        private sealed record Entry(string Name, string Path, int? Number, bool FromGoogle);
 
         private static List<Entry> Entries(string zipPath)
         {
             try
             {
                 using ZipArchive zip = ZipFile.OpenRead(zipPath);
-                List<Entry> entries = zip.Entries.Select((e, i) => new Entry(e.Name, zipPath, i)).Where(e => KindOf(e.Name) != null).ToList();
-                return entries.Count <= MAX_FILES ? entries
-                    : throw new InvalidDataException($"{Path.GetFileName(zipPath)} has {entries.Count} files. {AppName.NAME} takes up to {MAX_FILES} at a time.");
+                return zip.Entries.Select((e, i) => new Entry(e.Name, zipPath, i, true)).Where(e => KindOf(e.Name) != null).ToList();
             }
-            catch (InvalidDataException e) when (e.Message.Contains(AppName.NAME, StringComparison.Ordinal) == false)
+            catch (InvalidDataException)
             {
                 throw new InvalidDataException($"{Path.GetFileName(zipPath)} is not a complete .zip file. Download it again.");
             }
         }
 
-        private static PhotoFile ReadPacked(Entry entry, string unpackTo, HashSet<string> clips)
+        /// <summary>
+        /// An album can have thousands of photos, so this reads each one once, in memory, and guesses the savings from its
+        /// pixels. The picture is made when it is shown.
+        /// </summary>
+        private static PhotoFile ReadDownloaded(Entry entry, Dictionary<string, ZipArchive> zips, HashSet<string> clips)
         {
-            using ZipArchive zip = ZipFile.OpenRead(entry.Path);
-            ZipArchiveEntry packed = zip.Entries[entry.Number!.Value];
-            if (KindOf(entry.Name) == MediaKind.Video)
+            ZipArchiveEntry? packed = null;
+            if (entry.Number is int number)
             {
-                return new PhotoFile(entry.Name, "", packed.Length, MediaKind.Video) { Hash = $"zip:{packed.Crc32:X8}{packed.Length}", NotYet = VIDEOS_LATER };
+                if (zips.TryGetValue(entry.Path, out ZipArchive? zip) == false)
+                {
+                    zips[entry.Path] = zip = ZipFile.OpenRead(entry.Path);
+                }
+
+                packed = zip.Entries[number];
             }
 
-            Directory.CreateDirectory(unpackTo);
-            string path = Path.Combine(unpackTo, Guid.NewGuid().ToString("N") + Path.GetExtension(entry.Name));
+            bool video = KindOf(entry.Name) == MediaKind.Video;
+            string? notYet = video ? VIDEOS_LATER : NotYet(entry.Name) ?? (clips.Contains(Path.GetFileNameWithoutExtension(entry.Name)) ? CLIP_LOST : null);
+            PhotoFile photo = new(entry.Name, packed == null ? entry.Path : "", packed?.Length ?? new FileInfo(entry.Path).Length, video ? MediaKind.Video : MediaKind.Photo) { NotYet = notYet };
+            if (video || IsOneOf(entry.Name, JPEG) == false)
+            {
+                return photo with
+                {
+                    Hash = packed == null ? "file:" + entry.Path : $"zip:{packed.Crc32:X8}{packed.Length}",
+                    FetchThumbnail = video ? null : _ => Task.Run(() => PictureOf(entry)),
+                };
+            }
+
+            byte[] bytes = Bytes(entry, packed);
+            photo = photo with { Hash = Convert.ToHexString(SHA256.HashData(bytes)), FetchThumbnail = _ => Task.Run(() => PictureOf(entry)) };
             try
             {
-                packed.ExtractToFile(path);
-                PhotoFile photo = Read(entry.Name, path, clips);
-                return photo with { Path = "", Fetch = (to, token) => Task.Run(() => Unpack(entry, photo, to), token) };
+                using MagickImage image = new();
+                image.Ping(bytes);
+                IExifProfile? exif = image.GetExifProfile();
+                photo = photo with
+                {
+                    Taken = TakenTime(image), LocationRemoved = exif?.GetValue(ExifTag.GPSLatitude) == null,
+                    NotYet = notYet ?? (image.Format is not (MagickFormat.Jpeg or MagickFormat.Jpg) ? NOT_JPEG : TakenTime(image) == null ? DATE_LOST : null),
+                    Estimates = QualityPreset.All.Select(p => PhotoShrinker.RoughEstimate(photo.Size, (double)image.Width * image.Height, p)).ToList(),
+                };
             }
-            finally
+            catch (MagickException)
             {
-                File.Delete(path);
+                photo = photo with { NotYet = notYet ?? DAMAGED };
+            }
+
+            return packed == null ? photo with { Thumbnail = Picture(bytes) } : photo with { Fetch = (to, token) => Task.Run(() => Unpack(entry, photo, to), token) };
+        }
+
+        private static byte[] Bytes(Entry entry, ZipArchiveEntry? packed)
+        {
+            if (packed == null)
+            {
+                return File.ReadAllBytes(entry.Path);
+            }
+
+            using MemoryStream bytes = new((int)packed.Length);
+            using Stream stream = packed.Open();
+            stream.CopyTo(bytes);
+            return bytes.ToArray();
+        }
+
+        private static byte[]? PictureOf(Entry entry)
+        {
+            using ZipArchive? zip = entry.Number == null ? null : ZipFile.OpenRead(entry.Path);
+            return Picture(Bytes(entry, zip?.Entries[entry.Number!.Value]));
+        }
+
+        private static byte[]? Picture(byte[] photo)
+        {
+            try
+            {
+                using MagickImage image = new(photo);
+                return ScreenPicture.Thumbnail(image);
+            }
+            catch (MagickException)
+            {
+                return null;
             }
         }
 
@@ -182,7 +259,7 @@ namespace Blaze
             }
 
             File.Move(to + ".part", to, true);
-            return photo with { Path = to };
+            return photo with { Path = to, Thumbnail = Picture(File.ReadAllBytes(to)) };
         }
 
         private static PhotoFile Read(string name, string path, HashSet<string> clips, bool estimate = true)
@@ -201,7 +278,7 @@ namespace Blaze
                 using MagickImage image = new(path);
                 if (jpeg && image.Format is not (MagickFormat.Jpeg or MagickFormat.Jpg))
                 {
-                    notYet = "Not really a JPEG photo";
+                    notYet = NOT_JPEG;
                 }
 
                 return file with
@@ -214,13 +291,27 @@ namespace Blaze
             }
             catch (MagickException)
             {
-                return file with { NotYet = notYet ?? "Damaged: it can't be opened" };
+                return file with { NotYet = notYet ?? DAMAGED };
             }
         }
 
         private static DateTime? TakenTime(MagickImage image) =>
             DateTime.TryParseExact(image.GetExifProfile()?.GetValue(ExifTag.DateTimeOriginal)?.Value, "yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime taken)
                 ? taken : null;
+
+        public static bool IsMedia(string name) => KindOf(name) != null;
+
+        public static bool HasPhotos(string folder)
+        {
+            try
+            {
+                return Directory.EnumerateFiles(folder).Any(IsMedia);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
 
         private static MediaKind? KindOf(string path) =>
             IsOneOf(path, JPEG) || IsOneOf(path, OTHER_PHOTOS) ? MediaKind.Photo : IsOneOf(path, VIDEOS) ? MediaKind.Video : null;

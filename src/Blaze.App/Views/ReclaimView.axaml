@@ -20,7 +20,13 @@
           <TextBlock TextWrapping="Wrap" FontSize="13"><Run Text="Keep the copy: " FontWeight="SemiBold" /><Run Text="{x:Static b:AppName.KEEP_THE_COPY}" /></TextBlock>
         </Border>
         <Border Background="#3A2E14" BorderBrush="{StaticResource Warn}" BorderThickness="1" CornerRadius="7" Padding="12,9" IsVisible="{Binding OriginalsHaveLocation}">
-          <TextBlock TextWrapping="Wrap" FontSize="13"><Run Text="Check the location first: " FontWeight="SemiBold" /><Run Text="copies marked &quot;No location&quot; don't have it. Deleting the original loses it for good, unless you add the place to the copy in Google Photos." /></TextBlock>
+          <TextBlock TextWrapping="Wrap" FontSize="13"><Run Text="Check the location first: " FontWeight="SemiBold" /><Run Text="copies marked &quot;No location&quot; don't have it. If the original does, deleting it loses the place for good, unless you add the place to the copy in Google Photos." /></TextBlock>
+        </Border>
+        <Border Background="{StaticResource Well}" BorderBrush="{StaticResource Trim}" BorderThickness="1" CornerRadius="7" Padding="12,9" IsVisible="{Binding HasAlbumFile}">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock TextWrapping="Wrap" FontSize="13" Text="{Binding AlbumFileText}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Classes="link" Content="Show it" Margin="12,0,0,0" Command="{Binding ShowAlbumFileInFolderCommand}" />
+          </Grid>
         </Border>
       </StackPanel>
       <vm:BrushedBorder Grid.Column="1" Background="#3C434D" BorderBrush="#8E97A3" BorderThickness="1.5" CornerRadius="10" Padding="24,18" BoxShadow="0 4 14 0 #80000000" VerticalAlignment="Top">

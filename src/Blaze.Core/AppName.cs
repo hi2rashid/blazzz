@@ -11,6 +11,6 @@ namespace Blaze
         public const string ALBUM = NAME + "_Shrunk";
         /// <summary>Ends the name of every copy, so it can't be mistaken for the original.</summary>
         public const string COPY_ENDING = "_blazzz.jpg";
-        public const string KEEP_THE_COPY = "its name ends in " + COPY_ENDING + " and it is in a " + ALBUM + " album. The original has the name shown below.";
+        public const string KEEP_THE_COPY = "its name ends in " + COPY_ENDING + " and it is in an album with " + NAME + " in its name. The original has the name shown below.";
     }
 }
