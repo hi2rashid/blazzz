@@ -598,18 +598,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (Guide == Guides[0])
+        for (bool download = Guide == Guides[0]; ; download = download == false)
         {
-            await ChooseAlbumAsync();
-            return;
+            (_switchWay, SelectStatus) = (false, "");
+            await (download ? ChooseAlbumAsync() : PickOnGoogleAsync());
+            IsExplainingSelectAll = false;
+            if (_switchWay == false)
+            {
+                return;
+            }
         }
+    }
 
+    private async Task PickOnGoogleAsync()
+    {
         string search = Guide.HasSearch ? SearchText.Trim() : "";
         List<string> steps = new() { "Click every photo you want to shrink.", "Press Done. This window then goes on by itself." };
         if (search != "" && CopyText != null)
         {
             await CopyText(search);
             steps.Insert(0, $"Click the search box, press Ctrl + V to paste \u201c{search}\u201d, then press Enter.");
+        }
+        else if (Guide == Guides[0])
+        {
+            steps = new() { "Search for the name of your album, press Enter, and open the album.", "Press \u201cSelect all for me\u201d above the page, and wait.", "Check the number on Google's page, then press Done there." };
         }
         else if (Guide.HasSearch)
         {
@@ -619,19 +631,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         HasCopied = search != "" && CopyText != null;
         ShowSteps("Choose your photos", steps.ToArray());
         ChosenPhotos? chosen = null;
-        IsChoosing = true;
+        IsPicking = IsChoosing = true;
         bool loaded = await LoadAsync("Waiting for you to choose photos in your browser...", async (progress, token) =>
         {
             chosen = await _services.Picker().PickAsync(() =>
             {
+                _selecting?.Cancel();
                 GooglePage.Close();
-                (IsChoosing, ScanTitle) = (false, "Reading the sizes of your photos...");
+                (IsPicking, IsChoosing, ScanTitle) = (false, false, "Reading the sizes of your photos...");
                 Returned?.Invoke();
             }, progress, token);
             return chosen.Files.Count > 0 ? chosen.Files : throw new InvalidDataException("You didn't choose any photos.");
         });
+        _selecting?.Cancel();
         GooglePage.Close();
-        IsChoosing = false;
+        IsPicking = IsChoosing = false;
         ChosenPhotos? old = loaded ? _chosen : chosen;
         if (loaded)
         {

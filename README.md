@@ -9,9 +9,9 @@ A Windows app that makes the photos in your Google Photos library smaller, so th
 
 ## How it works
 
-1. **Welcome.** Choose a folder on this computer for the work, press Connect Google Photos, and say what you want to shrink. Google's own page then opens, where you choose up to 2,000 photos. You can also use photos, or a .zip file of photos, from your PC.
+1. **Welcome.** Choose a folder on this computer for the work, press Connect Google Photos, and say what you want to shrink. Google's own page then opens: see [Whole albums](#whole-albums). You can also use photos, or a .zip file of photos, from your PC.
 2. **Dashboard.** See the largest photos first, with everything selected. Untick what you want to keep, and choose the quality and the batch size (10, 25 or 50). Click a photo to compare before and after.
-3. **Shrinking.** Batch by batch, every photo is downloaded, compressed, uploaded to a new `Blazzz_Shrunk` album and confirmed. Press Start once: see [Runs by itself](#runs-by-itself).
+3. **Shrinking.** Batch by batch, every photo is downloaded, compressed, uploaded to a new album and confirmed. Press Start once: see [Runs by itself](#runs-by-itself).
 4. **Reclaim.** Delete each original yourself in Google Photos, then empty the bin.
 
 Without connecting, the smaller copies stay in the `Copies` folder inside your work folder and nothing is uploaded.
@@ -26,6 +26,15 @@ Without connecting, the smaller copies stay in the `Copies` folder inside your w
 - Only a few photos are on the computer at any time, and at least 2 GB stays free. When there is less, Blazzz waits until you make space.
 - Windows does not fall asleep by itself while photos are being shrunk. Nothing runs while the PC sleeps or is off, for example with the lid closed.
 - Stop ends the run for good. Quit, in the menu next to the clock, continues it next time.
+
+## Whole albums
+
+Two buttons above Google's page offer two ways:
+
+- **Download all.** You open an album on the Google Photos website and click Google's own *Download all*. Blazzz notices the finished .zip in your downloads folder and goes on by itself. The new album is called, for example, *Summer in Italy (Blazzz)*. The whole album has to fit on the computer, up to 20,000 files. The .zip stays yours: delete it once you have checked the copies. A photo that arrives without its date is left alone, because it may be a smaller picture than the original. Of an edited photo, Google gives the edited version.
+- **Select all for me.** Blazzz clicks the photos of the open album on Google's choosing page, up to 2,000, and you press Done. Photos are then fetched a few at a time, without their location. It uses UI Automation, the part of Windows for screen readers, on that one window only. Google may not allow it, so Blazzz explains the risk before the first use. If Google objects, it can be removed on its own: see the top of `src/Blaze.App/SelectAll.cs`.
+
+If "Select all for me" meets a page that it doesn't know, it stops and writes `select-all-report.txt` in the work folder. That file describes the page without any words or numbers from it.
 
 ## Google's pages
 
@@ -44,7 +53,7 @@ Photos go only between your computer and your own Google Photos. There is no ser
 ## What to know
 
 - Blazzz uses Google's official Photos Picker and Library APIs. It only sees the photos you choose and what it uploaded itself, so it can't delete originals or show your whole library.
-- **Google removes the location** from photos chosen on its page, so their copies have none. Blazzz says so before you delete an original. Photos from your PC keep it.
+- **Google removes the location** from photos chosen on its choosing page, so their copies have none. In album downloads Blazzz checks each photo for it. Blazzz says so before you delete an original. Photos from your PC keep it.
 - Google also leaves out the clip of Live Photos and motion photos, so those are left alone.
 - The date, camera details, location (when it is there) and colour profile inside a JPEG are copied unchanged, together with the HDR picture and the clip of a Pixel motion photo. A photo is left alone when a copy would lose any of that, or would save less than 10%.
 - Not carried over: albums, captions, favourites, face labels, and places or edits you added inside Google Photos.
@@ -81,4 +90,4 @@ dotnet test Blaze.sln                # run the tests
 
 ## Credits
 
-Parts of the photo code come from [GooglePhotosAutoCompressor](https://github.com/Reyfen/GooglePhotosAutoCompressor) (MIT). Icons are [Material Design Icons](https://pictogrammers.com) (Apache 2.0). Their licences are in `third-party`. The history uses [SQLite](https://www.sqlite.org) (public domain).
+Parts of the photo code come from [GooglePhotosAutoCompressor](https://github.com/Reyfen/GooglePhotosAutoCompressor) (MIT). Icons are [Material Design Icons](https://pictogrammers.com) (Apache 2.0). Their licences are in `third-party`. "Select all for me" uses [Interop.UIAutomationClient](https://github.com/Roemer/UIAutomation-Interop) (MIT). The history uses [SQLite](https://www.sqlite.org) (public domain).

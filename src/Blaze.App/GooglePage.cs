@@ -36,6 +36,9 @@ internal sealed partial class GooglePage
     /// <summary>Where on the screen the page belongs; null while Blazzz itself is not visible.</summary>
     public Func<PixelRect?>? Area { get; set; }
 
+    /// <summary>The page's own window; 0 while there is none, such as when it is a normal tab.</summary>
+    public nint Window => OperatingSystem.IsWindows() && _window != 0 && IsWindow(_window) ? _window : 0;
+
     public void Open(string url)
     {
         Close();

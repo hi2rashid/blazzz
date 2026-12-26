@@ -166,6 +166,136 @@ namespace Blaze.Tests
         private Action<string>? _browser;
         private readonly List<AppServices> _services = new();
         private long _free = long.MaxValue;
+        private IPhotoGrid? _grid;
+
+        /// <summary>Like Google's page: it keeps only the photos near the visible part, and shows a click a moment later.</summary>
+        private sealed class FakeGrid : IPhotoGrid
+        {
+            private const int COLUMNS = 5, ROWS = 8;
+            private readonly int _count;
+            private readonly Dictionary<int, int> _late = new();
+            private int _top;
+
+            public FakeGrid(int count) => _count = count;
+
+            public HashSet<int> Selected { get; } = new();
+            public int ClicksOnOthers { get; private set; }
+            public bool IgnoresClicks { get; init; }
+            public string Label { get; init; } = "Photo - Landscape - May 9, 2024, 10:00:{0:00} AM";
+            public int LoadsAfter { get; set; }
+
+            public IReadOnlyList<GridPhoto> Read()
+            {
+                foreach (int i in _late.Keys.ToList())
+                {
+                    if (--_late[i] <= 0)
+                    {
+                        _late.Remove(i);
+                        if (Selected.Remove(i) == false) // a second click undoes the first
+                        {
+                            Selected.Add(i);
+                        }
+                    }
+                }
+
+                List<GridPhoto> photos = new() { new("day", "Select all photos from Sat, May 9", false, 0) };
+                if (LoadsAfter-- <= 0)
+                {
+                    photos.AddRange(Enumerable.Range(_top * COLUMNS, Math.Clamp(_count - _top * COLUMNS, 0, COLUMNS * ROWS)).Select(i => new GridPhoto("p" + i, string.Format(Label, i % 60), Selected.Contains(i), i / COLUMNS * 100, i)));
+                }
+
+                return photos;
+            }
+
+            public void Click(GridPhoto photo)
+            {
+                if (photo.Element is not int i)
+                {
+                    ClicksOnOthers++;
+                }
+                else if (IgnoresClicks == false)
+                {
+                    _late[i] = 2;
+                }
+            }
+
+            public void ScrollTo(GridPhoto photo) => _top = Math.Max(0, (int)photo.Element! / COLUMNS - 3);
+            public string Describe() => "nothing known";
+        }
+
+        [Theory]
+        [InlineData(0, 2000, nameof(SelectOutcome.PageChanged), 0)]
+        [InlineData(3, 2000, nameof(SelectOutcome.AllSelected), 3)]
+        [InlineData(333, 2000, nameof(SelectOutcome.AllSelected), 333)]
+        [InlineData(333, 100, nameof(SelectOutcome.LimitReached), 100)]
+        [InlineData(2000, 2000, nameof(SelectOutcome.AllSelected), 2000)]
+        public async Task Every_photo_is_selected_once_also_beyond_the_visible_part(int photos, int limit, string outcome, int selected)
+        {
+            FakeGrid grid = new(photos) { LoadsAfter = 3 };
+            SelectResult result = await PhotoSelector.RunAsync(grid, limit, TimeSpan.FromMilliseconds(1), null, CancellationToken.None);
+            Assert.Equal((outcome, selected, selected, 0), (result.Outcome.ToString(), result.Count, grid.Selected.Count, grid.ClicksOnOthers));
+        }
+
+        [Fact]
+        public async Task Selecting_stops_when_the_page_takes_no_clicks_or_is_unknown()
+        {
+            foreach (FakeGrid grid in new[] { new FakeGrid(50) { IgnoresClicks = true }, new FakeGrid(50) { Label = "Item {0}" } })
+            {
+                Assert.Equal(new SelectResult(SelectOutcome.PageChanged, 0), await PhotoSelector.RunAsync(grid, 2000, TimeSpan.FromMilliseconds(1), null, CancellationToken.None));
+                Assert.Empty(grid.Selected);
+            }
+        }
+
+        [Theory]
+        [InlineData("Photo - Landscape - Oct 9, 2026, 6:47:52 PM", true)]
+        [InlineData("Foto - Hochformat - 09.10.2026, 18:47:52", true)]
+        [InlineData("\u0635\u0648\u0631\u0629 - \u0669\u200f/\u0661\u0660\u200f/\u0662\u0660\u0662\u0666 \u0666:\u0664\u0667:\u0665\u0662 \u0645", true)]
+        [InlineData("Select all photos from Sat, May 9", false)]
+        [InlineData("", false)]
+        public void Photos_are_told_apart_in_every_language(string label, bool isPhoto) => Assert.Equal(isPhoto, PhotoSelector.IsPhoto(label));
+
+        [AvaloniaFact]
+        public async Task Select_all_asks_once_clicks_on_googles_page_and_leaves_done_to_the_person()
+        {
+            SignInBefore();
+            _library.Chosen.Add(("a.jpg", "PHOTO", Photo(1)));
+            _browser = _ => { };
+            using MainViewModel model = new(Services());
+            await model.StartAsync();
+            Task choose = model.ChooseFromGoogleCommand.ExecuteAsync(null);
+            await model.SelectAllForMeCommand.ExecuteAsync(null);
+            Assert.True(model.IsExplainingSelectAll);
+            model.DeclineSelectAllCommand.Execute(null);
+            Assert.True(model.IsWaitingForAlbum);
+
+            await model.SelectAllForMeCommand.ExecuteAsync(null);
+            await model.AgreeSelectAllCommand.ExecuteAsync(null);
+            await Until(() => model.IsPicking && _opened[^1].EndsWith("/autoclose"));
+            Assert.False(model.IsWaitingForAlbum);
+
+            await model.SelectAllForMeCommand.ExecuteAsync(null); // Firefox, for example
+            Assert.Contains("default browser", model.SelectStatus);
+            FakeGrid grid = new(120);
+            _grid = grid;
+            await model.SelectAllForMeCommand.ExecuteAsync(null); // doesn't ask again
+            Assert.Equal(120, grid.Selected.Count);
+            Assert.StartsWith("120 photos selected", model.SelectStatus);
+            Assert.True(model.IsPicking); // the person presses Done
+
+            _grid = new FakeGrid(9) { IgnoresClicks = true };
+            await model.SelectAllForMeCommand.ExecuteAsync(null);
+            Assert.Contains("different", model.SelectStatus);
+            Assert.Equal("nothing known", File.ReadAllText(Path.Combine(Folder, "select-all-report.txt")));
+
+            model.DownloadAllCommand.Execute(null);
+            await Until(() => model.IsWaitingForAlbum);
+            Assert.Contains("/albums", _opened[^1]);
+            await model.SelectAllForMeCommand.ExecuteAsync(null);
+            await Until(() => model.IsPicking);
+            _library.IsChosen = true;
+            await choose;
+            Assert.Equal((2, "1", false, ""), (model.Step, model.CountText, model.IsOnGooglePage, model.Error));
+        }
 
         public AppTests() => PowerToys.OverridePath = "";
 
@@ -187,7 +317,7 @@ namespace Blaze.Tests
         private string Copies => Path.Combine(Folder, "Copies");
         private AppServices Services(bool withFolder = true)
         {
-            AppServices services = new(Data, Folder, _library, url => { _opened.Add(url); _browser?.Invoke(url); }, _key) { DownloadsFolder = Downloads, DownloadsPause = TimeSpan.FromMilliseconds(30), RunOptions = new RunOptions { Waits = new(TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50)), FreeSpace = _ => _free } };
+            AppServices services = new(Data, Folder, _library, url => { _opened.Add(url); _browser?.Invoke(url); }, _key) { DownloadsFolder = Downloads, DownloadsPause = TimeSpan.FromMilliseconds(30), PhotoGrid = _ => _grid, SelectStep = TimeSpan.FromMilliseconds(5), RunOptions = new RunOptions { Waits = new(TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(50)), FreeSpace = _ => _free } };
             _services.Add(services);
             if (withFolder)
             {

@@ -11,6 +11,8 @@ internal sealed class AppSettings
     public string? Folder { get; set; }
     /// <summary>Where the person keeps the originals that come from Google; null = nowhere.</summary>
     public string? KeepFolder { get; set; }
+    /// <summary>The person has read what "Select all for me" does.</summary>
+    public bool KnowsSelectAll { get; set; }
     public int BatchSize { get; set; } = 10;
     public string Quality { get; set; } = QualityPreset.Optimal.Name;
 }
@@ -52,6 +54,10 @@ internal sealed class AppServices
     public AppSettings Settings { get; }
     /// <summary>Null when Blaze was built without a Google login key.</summary>
     public GoogleLogin? Login { get; }
+
+    /// <summary>Null when the photos on Google's page can't be clicked for the person.</summary>
+    public Func<GooglePage, IPhotoGrid?> PhotoGrid { get; init; } = page => OperatingSystem.IsWindows() && page.Window != 0 ? new WindowsPhotoGrid(page.Window) : null;
+    public TimeSpan SelectStep { get; init; } = TimeSpan.FromMilliseconds(400);
 
     /// <summary>Where the browser puts an album.</summary>
     public string DownloadsFolder { get; init; } = Desktop.Downloads();

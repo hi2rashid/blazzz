@@ -3,7 +3,18 @@
     <Border Background="{StaticResource Header}" BorderBrush="#4A5462" BorderThickness="0,0,1,0" Padding="24,26">
       <DockPanel>
         <Button DockPanel.Dock="Bottom" Content="Cancel" FontSize="15" Padding="17,10" Command="{Binding CancelGooglePageCommand}" />
-        <StackPanel Spacing="20">
+        <Panel>
+        <StackPanel Spacing="16" IsVisible="{Binding IsExplainingSelectAll}">
+          <TextBlock Text="Blazzz will click for you" FontSize="21" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <TextBlock TextWrapping="Wrap" LineHeight="21" Text="Blazzz clicks every photo on Google's page, in your own browser. You check the number and press Done yourself." />
+          <Border Background="#3A2E14" BorderBrush="{StaticResource Warn}" BorderThickness="1" CornerRadius="7" Padding="13,11">
+            <TextBlock TextWrapping="Wrap" LineHeight="20" Text="Google may not allow this. It could stop working at any time, and Google could limit your account. &quot;Download all&quot; does not have this risk." />
+          </Border>
+          <TextBlock Classes="muted" TextWrapping="Wrap" LineHeight="20" Text="Photos chosen this way arrive without their location." />
+          <Button Classes="primary" Content="I understand, go on" Padding="17,10" Command="{Binding AgreeSelectAllCommand}" />
+          <Button Content="No, thanks" Padding="17,9" Command="{Binding DeclineSelectAllCommand}" />
+        </StackPanel>
+        <StackPanel Spacing="20" IsVisible="{Binding !IsExplainingSelectAll}">
           <TextBlock Text="{Binding GooglePageTitle}" FontSize="21" FontWeight="SemiBold" TextWrapping="Wrap" />
           <ItemsControl ItemsSource="{Binding GuideSteps}">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="16" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -25,20 +36,34 @@
               <Button x:Name="AlbumElsewhere" Classes="link" Content="I saved it somewhere else" />
             </StackPanel>
           </Border>
+          <TextBlock Text="{Binding SelectStatus}" FontWeight="SemiBold" TextWrapping="Wrap" LineHeight="21" IsVisible="{Binding SelectStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           <StackPanel IsVisible="{Binding IsChoosing}" Spacing="12">
             <Button Content="Copy the name again" Command="{Binding CopySearchCommand}" IsVisible="{Binding HasCopied}" />
             <TextBlock Classes="muted" TextWrapping="Wrap"><Run Text="Use the same Google account: " /><Run Text="{Binding Email}" /></TextBlock>
           </StackPanel>
         </StackPanel>
+        </Panel>
       </DockPanel>
     </Border>
+    <DockPanel Grid.Column="1">
+    <Border DockPanel.Dock="Top" Background="{StaticResource Header}" BorderBrush="#4A5462" BorderThickness="0,0,0,1" Padding="16,10" IsVisible="{Binding IsChoosing}">
+      <Grid ColumnDefinitions="Auto,Auto,*">
+        <Button Classes="option" Classes.on="{Binding IsWaitingForAlbum}" Content="Download all" FontWeight="SemiBold" Padding="18,9" Command="{Binding DownloadAllCommand}" IsEnabled="{Binding !IsClicking}" />
+        <Button Grid.Column="1" Classes="option" Classes.on="{Binding IsPicking}" Content="{Binding SelectAllText}" FontWeight="SemiBold" Padding="18,9" Margin="10,0,0,0" Command="{Binding SelectAllForMeCommand}" />
+        <Panel Grid.Column="2" Margin="16,0,0,0" VerticalAlignment="Center">
+          <TextBlock Classes="muted" FontSize="13" TextWrapping="Wrap" IsVisible="{Binding IsWaitingForAlbum}" Text="Little disk space or unsteady internet? &quot;Select all for me&quot; fetches only a few photos at a time." />
+          <TextBlock Classes="muted" FontSize="13" TextWrapping="Wrap" IsVisible="{Binding IsPicking}" Text="Open your album first, then press &quot;Select all for me&quot;. Or click the photos yourself." />
+        </Panel>
+      </Grid>
+    </Border>
     <!-- Google's page lies over this -->
-    <Border x:Name="PageArea" Grid.Column="1" Background="{StaticResource Well}">
+    <Border x:Name="PageArea" Background="{StaticResource Well}">
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="16" MaxWidth="460">
         <TextBlock Text="Google's page opens here, or in your browser" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
         <TextBlock Classes="muted" TextWrapping="Wrap" TextAlignment="Center" Text="Finished there? Then wait a few seconds, and Blazzz goes on by itself." />
         <Button Content="I don't see the page: open it again" HorizontalAlignment="Center" Command="{Binding ShowGooglePageCommand}" />
       </StackPanel>
     </Border>
+    </DockPanel>
   </Grid>
 </UserControl>
