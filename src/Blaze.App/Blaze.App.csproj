@@ -4,7 +4,8 @@
     <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>Blaze</AssemblyName>
     <RootNamespace>Blaze.App</RootNamespace>
-    <Authors>Blazzz</Authors>
+    <Authors>Abdul Rashid</Authors>
+    <Copyright>Copyright © 2026 Abdul Rashid</Copyright>
     <Product>Blazzz Cloud Photos Compressor</Product>
     <AssemblyTitle>Blazzz Cloud Photos Compressor</AssemblyTitle>
     <Version>0.9.0</Version>

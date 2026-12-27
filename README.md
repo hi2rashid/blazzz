@@ -106,6 +106,8 @@ dotnet test Blaze.sln                # run the tests
 
 ## Credits
 
+Made by Abdul Rashid.
+
 The photos in the pictures above are free photos from [Unsplash](https://unsplash.com) and [Pexels](https://www.pexels.com).
 
 Parts of the photo code come from [GooglePhotosAutoCompressor](https://github.com/Reyfen/GooglePhotosAutoCompressor) (MIT). Icons are [Material Design Icons](https://pictogrammers.com) (Apache 2.0). Their licences are in `third-party`. "Select all for me" uses [Interop.UIAutomationClient](https://github.com/Roemer/UIAutomation-Interop) (MIT). The compression uses [Jpegli](https://github.com/google/jpegli) (BSD). The history uses [SQLite](https://www.sqlite.org) (public domain).
