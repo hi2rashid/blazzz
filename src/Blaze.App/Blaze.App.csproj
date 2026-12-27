@@ -27,7 +27,7 @@
   </ItemGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets/**" />
-    <!-- Not in the repository: see README -->
+    <!-- Not in the repository: see DEVELOPMENT.md -->
     <EmbeddedResource Include="../../google-login-key.json" LogicalName="google-login-key" Condition="Exists('../../google-login-key.json')" />
   </ItemGroup>
   <ItemGroup>
