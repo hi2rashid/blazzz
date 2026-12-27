@@ -9,6 +9,7 @@
 <p align="center">
   <a href="https://github.com/hi2rashid/blazzz/releases">Download for Windows</a> ·
   <a href="https://github.com/hi2rashid/blazzz/wiki">Help and guides</a> ·
+  <a href="PRIVACY.md">Privacy</a> ·
   <a href="https://github.com/hi2rashid/blazzz/issues">Report a problem</a>
 </p>
 
@@ -55,6 +56,8 @@ Blazzz downloads, shrinks and uploads your photos in small batches. You can clos
 ## Your photos stay yours
 
 Your photos go only between your computer and your own Google Photos. There is no Blazzz server, no tracking and no advertising. A history of every photo stays on your computer, so you can always see what was done.
+
+The [privacy policy](PRIVACY.md) says exactly what Blazzz reads, keeps and sends, and how to delete it.
 
 ## Good to know before you delete originals
 
