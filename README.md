@@ -7,6 +7,12 @@ A Windows app that makes the photos in your Google Photos library smaller, so th
 | ![Welcome](screenshots/01-connect.png) | ![Dashboard](screenshots/03-dashboard.png) |
 | ![Shrinking](screenshots/05-shrinking.png) | ![Reclaim](screenshots/07-reclaim.png) |
 
+## Download
+
+Get `Blazzz.exe` for Windows from the [releases page](https://github.com/hi2rashid/blazzz/releases). There is nothing to install.
+
+This is an early test version. Until Google has verified the app, only people added as test users can connect their Google Photos. Everyone can already shrink photos from their own PC.
+
 ## How it works
 
 1. **Welcome.** Choose a folder on this computer for the work, press Connect Google Photos, and say what you want to shrink. Google's own page then opens: see [Whole albums](#whole-albums). You can also use photos, or a .zip file of photos, from your PC.
